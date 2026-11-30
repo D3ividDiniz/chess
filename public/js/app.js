@@ -134,7 +134,10 @@ function renderBoard(target, chess) {
     const piece = destination?.querySelector('.piece');
     if (origin && piece) {
       const start = origin.getBoundingClientRect(), end = destination.getBoundingClientRect();
-      piece.animate([{ transform: `translate(${start.left - end.left}px, ${start.top - end.top}px)` }, { transform: 'translate(0, 0)' }], { duration: 140, easing: 'ease-out' });
+      destination.style.overflow = 'visible';
+      destination.style.zIndex = '4';
+      const animation = piece.animate([{ transform: `translate(${start.left - end.left}px, ${start.top - end.top}px)` }, { transform: 'translate(0, 0)' }], { duration: 140, easing: 'ease-out' });
+      animation.onfinish = () => { destination.style.overflow = ''; destination.style.zIndex = ''; };
     }
   }
 }
