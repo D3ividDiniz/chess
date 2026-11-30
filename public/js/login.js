@@ -28,17 +28,21 @@ function showError(message) {
   loginError.hidden = !message;
 }
 
+function setLoginVisibility(visible) {
+  loginPage.hidden = !visible;
+  document.documentElement.classList.toggle('login-visible', visible);
+  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.body).getPropertyValue('--browser-background').trim();
+}
+
 function renderSession(user) {
-  loginPage.hidden = Boolean(user) || guestSession();
-  document.querySelector('meta[name="theme-color"]').content = loginPage.hidden ? getComputedStyle(document.body).getPropertyValue('--bg').trim() : '#f5f6f3';
+  setLoginVisibility(!user && !guestSession());
   accountButton.textContent = user ? 'Sair da conta' : 'Entrar na conta';
   accountButton.dataset.signedIn = user ? 'true' : 'false';
 }
 
 guestButton.addEventListener('click', () => {
   setGuestSession(true);
-  loginPage.hidden = true;
-  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.body).getPropertyValue('--bg').trim();
+  setLoginVisibility(false);
 });
 
 loginButton.addEventListener('click', async () => {
@@ -64,8 +68,7 @@ accountButton.addEventListener('click', async () => {
   if (accountButton.dataset.signedIn !== 'true') {
     setGuestSession(false);
     showError('');
-    loginPage.hidden = false;
-    document.querySelector('meta[name="theme-color"]').content = '#f5f6f3';
+    setLoginVisibility(true);
     return;
   }
   accountButton.disabled = true;
@@ -75,7 +78,7 @@ accountButton.addEventListener('click', async () => {
     setGuestSession(false);
     renderSession(null);
   } catch {
-    loginPage.hidden = false;
+    setLoginVisibility(true);
     showError('Não foi possível sair da conta. Tente novamente.');
   } finally {
     accountButton.disabled = false;

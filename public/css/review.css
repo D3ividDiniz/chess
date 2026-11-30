@@ -3,7 +3,12 @@
   --text: #f5f1e9; --muted: #b0b3bd; --lime: #c2e592; --dark-ink: #1d2419;
   --square-light: #f0dbb8; --square-dark: #a57856;
 }
-html { background-color: var(--bg); }
+html { --browser-background: var(--bg); background: var(--browser-background); }
+html.login-visible { --browser-background: #f5f6f3; color-scheme: light; }
+body { background: var(--browser-background); }
+.browser-edge { position: fixed; left: 0; right: 0; z-index: 101; height: 1px; background: var(--browser-background); pointer-events: none; }
+.browser-edge-top { top: 0; }
+.browser-edge-bottom { bottom: 0; }
 .appbar { display: none; }
 .app-shell { top: env(safe-area-inset-top, 0px); }
 button, summary { -webkit-tap-highlight-color: transparent; }

@@ -18,9 +18,11 @@ function setup(hasClient = true) {
     async signInWithOAuth(options) { calls.push(options); return { error: null }; },
     async signOut(options) { calls.push(options); return { error: null }; },
   } };
+  const theme = { content: '' };
+  let loginVisible = true;
   const context = {
-    document: { body: {}, querySelector: selector => selector.startsWith('meta') ? { content: '' } : elements[selector.slice(1)], dispatchEvent() {} },
-    getComputedStyle: () => ({ getPropertyValue: () => '#1b1d22' }),
+    document: { body: {}, documentElement: { classList: { toggle: (_name, visible) => { loginVisible = visible; } } }, querySelector: selector => selector.startsWith('meta') ? theme : elements[selector.slice(1)], dispatchEvent() {} },
+    getComputedStyle: () => ({ getPropertyValue: () => loginVisible ? '#f5f6f3' : '#1b1d22' }),
     setTimeout: fn => fn(),
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
     window: { location: { origin: 'https://www.dabliuchess.space', hash: '' }, ...(hasClient ? { supabase: { createClient: () => client } } : {}) },
@@ -28,17 +30,20 @@ function setup(hasClient = true) {
     URLSearchParams,
   };
   vm.runInNewContext(source, context);
-  return { elements, calls, session: value => callback('INITIAL_SESSION', value) };
+  return { elements, calls, theme, session: value => callback('INITIAL_SESSION', value) };
 }
 
 test('guest can continue and reopen Google login', async () => {
-  const { elements, calls, session } = setup();
+  const { elements, calls, theme, session } = setup();
   session(null);
+  assert.equal(theme.content, '#f5f6f3');
   assert.equal(elements['login-page'].hidden, false);
   elements['login-guest'].click();
   assert.equal(elements['login-page'].hidden, true);
+  assert.equal(theme.content, '#1b1d22');
   await elements['account-button'].click();
   assert.equal(elements['login-page'].hidden, false);
+  assert.equal(theme.content, '#f5f6f3');
   await elements['login-google'].click();
   assert.equal(calls[0].provider, 'google');
   assert.equal(calls[0].options.redirectTo, 'https://www.dabliuchess.space/');
