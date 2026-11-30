@@ -175,6 +175,15 @@ function renderGame() {
   brilliantSelect.replaceChildren(new Option(`Brilhantes (${brilliantPlies.length})`, ''));
   for (const index of brilliantPlies) brilliantSelect.add(new Option(moveLabel(active.moves[index - 1]), String(index)));
 
+  const worstButton = $('#worst-move');
+  const worst = analysis?.worstMove;
+  worstButton.hidden = !worst || worst.loss < 0.05;
+  if (!worstButton.hidden) {
+    const loss = worst.loss.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+    worstButton.dataset.jumpPly = worst.ply;
+    worstButton.textContent = `Maior perda · ${moveLabel(active.moves[worst.ply - 1])} (−${loss} p.p.)`;
+  }
+
   const variationLine = $('#variation-line');
   variationLine.hidden = !variation.length;
   variationLine.textContent = variation.length ? 'Variante: ' + variation.map(move => move.san).join(' ') : '';
@@ -380,6 +389,12 @@ for (const input of themeInputs) {
 }
 
 $('#brilliant-moves').onchange=event=>{if(event.target.value){$('#review-menu').close();resetVariation();setPly(+event.target.value);}};
+$('#worst-move').onclick = event => {
+  $('#review-menu').close();
+  freeMode = false;
+  resetVariation();
+  setPly(Number(event.currentTarget.dataset.jumpPly));
+};
 $('#best-toggle').onclick=()=>{showBest=!showBest;$('#review-menu').close();renderGame();};
 function playSquare(square){if(!freeMode||!active||!square)return;const chess=currentChess(),piece=chess.get(square);if(selectedSquare){let move;const beforeCp=variationCursor?liveResult?.cp:(active.analysis?.version === ANALYSIS_VERSION ? active.analysis : partialAnalysis)?.evals?.[ply];const beforeBest=variationCursor?liveResult?.best:(active.analysis?.version === ANALYSIS_VERSION ? active.analysis : partialAnalysis)?.bestMoves?.[ply];const options=chess.moves({square:selectedSquare,verbose:true}).filter(m=>m.to===square);let promotion='q';if(options.some(m=>m.promotion)){const chosen=prompt('Promoção: D (dama), T (torre), B (bispo) ou C (cavalo)', 'D');if(chosen===null)return;promotion=({d:'q',t:'r',b:'b',c:'n'})[chosen.toLowerCase()]||'q';}try{move=chess.move({from:selectedSquare,to:square,promotion});}catch{}if(move){variation=variation.slice(0,variationCursor);variation.push({from:move.from,to:move.to,promotion:move.promotion,san:move.san,uci:move.from+move.to+(move.promotion||''),color:move.color,piece:move.piece,before:move.before,beforeCp,beforeBest});variationCursor++;selectedSquare=null;liveResult=null;renderGame();evaluateVariation();return;}}selectedSquare=piece?.color===chess.turn()?square:null;renderGame();}
 let dragFrom=null, ignoreClick=false;

@@ -2,7 +2,7 @@ import { Chess } from '/vendor/chess.js';
 import { configure, search } from './engine.js';
 import { winPercent, classify, accuracy, tiers } from './classifier.js';
 
-export const ANALYSIS_VERSION = 7;
+export const ANALYSIS_VERSION = 8;
 
 function cleanPgn(pgn) {
   return String(pgn || '')
@@ -63,6 +63,10 @@ function mateWinner(fen, info) {
 function sideWin(whiteScore, color) {
   const whiteWin = winPercent(whiteScore);
   return color === 'w' ? whiteWin : 100 - whiteWin;
+}
+
+function outcomeWin(whiteScore, winner, color) {
+  return winner ? (winner === color ? 100 : 0) : sideWin(whiteScore, color);
 }
 
 // Resolve exchanges on the offered square. Either side may decline a recapture.
@@ -129,6 +133,7 @@ async function verifiedSacrifice(move, depth, beforeWin, afterWin, loss) {
 
 export async function analyze(game, depth, onProgress = () => {}) {
   const losses = { w: [], b: [] }, evals = [], mates = [], bestMoves = [], tags = [];
+  let worstMove = null;
   await configure({ skill: 20, elo: 2800, unlimited: true });
   const initial = await search(game.moves[0].before, { depth });
   let before = { whiteCp: scoreToWhite(game.moves[0].before, initial.info), best: initial.best, mateWinner: mateWinner(game.moves[0].before, initial.info) };
@@ -140,8 +145,11 @@ export async function analyze(game, depth, onProgress = () => {}) {
   for (let index = 0; index < game.moves.length; index += 1) {
     const move = game.moves[index];
     const afterPosition = new Chess(move.after);
-    const afterSearch = afterPosition.isCheckmate() ? { best: null, info: {kind:'mate', value: 0} } : afterPosition.isDraw() ? {best:null, info:{kind:'cp', value:0}} : await search(move.after, { depth });
+    const terminalScore = afterPosition.isCheckmate() ? { kind: 'mate', value: 0 }
+      : afterPosition.isDraw() ? { kind: 'cp', value: 0 } : null;
+    const afterSearch = terminalScore ? { best: null, info: terminalScore } : await search(move.after, { depth });
     const afterWhiteCp = scoreToWhite(move.after, afterSearch.info);
+    const afterMateWinner = mateWinner(move.after, afterSearch.info);
     const beforeWin = sideWin(before.whiteCp, move.color);
     const afterWin = sideWin(afterWhiteCp, move.color);
     const loss = Math.max(0, beforeWin - afterWin);
@@ -153,18 +161,30 @@ export async function analyze(game, depth, onProgress = () => {}) {
       sacrifice: Boolean(sacrificeReply), pawn: move.pawn, forcedMateMiss,
     });
     tags.push({ category, symbol: tiers[category].symbol, tone: tiers[category].tone, loss: Number(loss.toFixed(1)), ...(category === 'Brilhante' ? { sacrificeReply } : {}) });
-    losses[move.color].push(loss);
+
+    let accuracyLoss = 0;
+    if (move.uci !== before.best) {
+      const bestWin = outcomeWin(before.whiteCp, before.mateWinner, move.color);
+      let playedWin = outcomeWin(afterWhiteCp, afterMateWinner, move.color);
+      if (!terminalScore) {
+        const { info } = await search(move.before, { depth, onlyMove: move.uci });
+        playedWin = outcomeWin(scoreToWhite(move.before, info), mateWinner(move.before, info), move.color);
+      }
+      accuracyLoss = Math.max(0, bestWin - playedWin);
+    }
+    losses[move.color].push(accuracyLoss);
+    if (accuracyLoss > (worstMove?.loss ?? 0)) worstMove = { ply: index + 1, loss: accuracyLoss };
     evals.push(afterWhiteCp);
     mates.push(afterSearch.info?.kind === 'mate' ? (afterSearch.info.value === 0 ? (afterPosition.turn() === 'w' ? -0.1 : 0.1) : afterSearch.info.value * (afterPosition.turn() === 'w' ? 1 : -1)) : null);
     bestMoves.push(afterSearch.best);
-    before = { whiteCp: afterWhiteCp, best: afterSearch.best, mateWinner: mateWinner(move.after, afterSearch.info) };
+    before = { whiteCp: afterWhiteCp, best: afterSearch.best, mateWinner: afterMateWinner };
     onProgress(index + 1, game.moves.length, snapshot);
   }
   return {
     ...game,
     analysis: {
       version: ANALYSIS_VERSION, depth, evals, mates, bestMoves, tags,
-      whiteAccuracy: accuracy(losses.w), blackAccuracy: accuracy(losses.b),
+      whiteAccuracy: accuracy(losses.w), blackAccuracy: accuracy(losses.b), worstMove,
       analyzedAt: new Date().toISOString(),
     },
   };

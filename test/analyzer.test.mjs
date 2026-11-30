@@ -7,9 +7,20 @@ import path from 'node:path';
 const root = process.cwd();
 const chessUrl = pathToFileURL(path.join(root, 'node_modules/chess.js/dist/esm/chess.js')).href;
 const classifierUrl = pathToFileURL(path.join(root, 'public/js/classifier.js')).href;
-// Deterministic UCI scores simulate a position with a forced mate before Qxf7#.
-const mock = `export async function configure() {}\nexport async function search(fen) {\n const [board, turn] = fen.split(' ');\n if(board.startsWith('7k/8/5KQ1')) return {best:'g6g7',info:{kind:'mate',value:1}};\n return {best:'e2e4',info:{kind:'cp',value:turn==='w'?10:-10}};\n}`;
+const mock = `
+export const calls = [];
+export async function configure() {}
+export async function search(fen, options) {
+  calls.push({ fen, ...options });
+  const [board, turn, , , , number] = fen.split(' ');
+  if (board.startsWith('7k/8/5KQ1')) return { best: 'g6g7', info: { kind: 'mate', value: 1 } };
+  const best = options.onlyMove ?? (number === '1' ? (turn === 'w' ? 'e2e4' : 'c7c5') : 'g1f3');
+  const value = options.onlyMove ? (turn === 'w' ? -100 : -300) : 100;
+  return { best, info: { kind: 'cp', value } };
+}`;
 const mockUrl = `data:text/javascript;base64,${Buffer.from(mock).toString('base64')}`;
+const { calls } = await import(mockUrl);
+const { accuracy, winPercent } = await import(classifierUrl);
 const source = (await readFile('public/js/analyzer.js', 'utf8')).replace("'/vendor/chess.js'", JSON.stringify(chessUrl)).replace("'./engine.js'", JSON.stringify(mockUrl)).replace("'./classifier.js'", JSON.stringify(classifierUrl));
 const { pgnGame, analyze, sacrificeReplies } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
@@ -33,6 +44,23 @@ test('checkmate is not classified as a missed mate and is displayed as mate', as
   assert.ok(result.analysis.mates[1] > 0);
   assert.equal(result.analysis.evals.length, game.moves.length + 1);
   assert.equal(result.analysis.bestMoves.length, game.moves.length + 1);
+  assert.equal(result.analysis.worstMove, null);
+  assert.equal(result.analysis.whiteAccuracy, 100);
+});
+
+test('accuracy compares both players at the same root and depth and skips the engine best move', async () => {
+  const game = pgnGame('1. d4 d5 2. Nf3 *', 'accuracy');
+  calls.length = 0;
+  const { analysis } = await analyze(game, 8);
+  const whiteLoss = winPercent(100) - winPercent(-100);
+  const blackLoss = winPercent(100) - winPercent(-300);
+  assert.deepEqual(calls.filter(call => call.onlyMove), game.moves.slice(0, 2).map(move => ({
+    fen: move.before, depth: 8, onlyMove: move.uci,
+  })));
+  assert.equal(analysis.whiteAccuracy, accuracy([whiteLoss, 0]));
+  assert.equal(analysis.blackAccuracy, accuracy([blackLoss]));
+  assert.equal(analysis.worstMove.ply, 2);
+  assert.ok(Math.abs(analysis.worstMove.loss - blackLoss) < 1e-10);
 });
 
 test('13.Bxb5 is a pawn capture; the available queen exchange is unrelated', () => {
