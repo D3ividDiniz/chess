@@ -6,7 +6,6 @@ import {pgnGame,analyze,ANALYSIS_VERSION} from './analyzer.js';
 import {start, search, configure} from './engine.js';
 import {winPercent, classify, tiers} from './classifier.js';
 import {drawArrows} from './boardOverlay.js';
-import {initPlay,isActive as isPlayActive} from './play.js';
 import {pieceSvg} from './pieces.js';
 import {runExclusive, isBusy} from './busy.js';
 
@@ -80,6 +79,9 @@ function notice(msg,error=false){const el=$('#notice');el.textContent=msg;el.cla
 function squareName(r,c){return'abcdefgh'[flipped?7-c:c]+(flipped?r+1:8-r)}
 function reviewSound(move){try{const C=window.AudioContext||window.webkitAudioContext,ctx=new C(),osc=ctx.createOscillator(),gain=ctx.createGain();osc.type='sine';osc.frequency.value=move?.checkmate||move?.san?.includes('#')?790:move?.check||move?.san?.includes('+')?670:move?.capture?300:450;gain.gain.setValueAtTime(.035,ctx.currentTime);gain.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+.075);osc.connect(gain);gain.connect(ctx.destination);osc.start();osc.stop(ctx.currentTime+.08);osc.onended=()=>ctx.close()}catch{}}
 function renderBoard(target, chess) {
+  const previous = target._boardState;
+  const state = { game: active?.id, ply, variationCursor, flipped, fen: chess.fen(), selectedSquare, freeMode };
+  if (previous && Object.keys(state).every(key => previous[key] === state[key])) return;
   const squares = document.createDocumentFragment();
   const matrix = chess.board();
   const move = variationCursor ? variation[variationCursor - 1] : active?.moves[ply - 1];
@@ -119,6 +121,22 @@ function renderBoard(target, chess) {
     }
   }
   target.replaceChildren(squares);
+  target._boardState = state;
+  if (previous && previous.game === state.game && previous.flipped === flipped &&
+      !previous.variationCursor && !variationCursor && Math.abs(previous.ply - ply) === 1 &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const forward = ply > previous.ply;
+    const moved = active?.moves[(forward ? ply : previous.ply) - 1];
+    const from = moved?.uci?.slice(forward ? 0 : 2, forward ? 2 : 4);
+    const to = moved?.uci?.slice(forward ? 2 : 0, forward ? 4 : 2);
+    const origin = from && target.querySelector(`[data-square="${from}"]`);
+    const destination = to && target.querySelector(`[data-square="${to}"]`);
+    const piece = destination?.querySelector('.piece');
+    if (origin && piece) {
+      const start = origin.getBoundingClientRect(), end = destination.getBoundingClientRect();
+      piece.animate([{ transform: `translate(${start.left - end.left}px, ${start.top - end.top}px)` }, { transform: 'translate(0, 0)' }], { duration: 140, easing: 'ease-out' });
+    }
+  }
 }
 
 function renderPlayer(target, white, analysis) {
@@ -234,7 +252,7 @@ function renderMoveStrip(analysis) {
 }
 
 function gameSide(game) {
-  if (!archiveUser || !String(game.id).startsWith('https://www.chess.com/')) return null;
+  if (!archiveUser) return null;
   return game.white.toLowerCase() === archiveUser ? 'w'
     : game.black.toLowerCase() === archiveUser ? 'b' : null;
 }
@@ -264,7 +282,7 @@ function renderGameList() {
     const win = side === 'w' ? '1-0' : '0-1';
     const draw = game.result === '1/2-1/2';
     result.className = 'result-mark';
-    result.textContent = side ? (draw ? '=' : game.result === '*' ? '–' : game.result === win ? '+' : '−') : game.result;
+    result.textContent = side ? (draw ? '=' : game.result === '*' ? '–' : game.result === win ? '+' : '−') : '–';
     if (side && !draw && game.result !== '*') result.classList.add(game.result === win ? 'win' : 'loss');
     result.setAttribute('aria-label', side && !draw && game.result !== '*' ? (game.result === win ? 'Vitória' : 'Derrota') : draw ? 'Empate' : game.result);
     const name = document.createElement('strong');
@@ -274,7 +292,15 @@ function renderGameList() {
     const time = /^(\d+)(?:\+(\d+))?$/.exec(game.timeControl);
     const clock = time && Number(time[1]) % 60 === 0 ? `${Number(time[1]) / 60}+${time[2] || '0'}` : '';
     meta.textContent = [clock, date].filter(Boolean).join(' · ');
-    row.append(result, name, meta);
+    const stats = document.createElement('small');
+    stats.className = 'game-stats';
+    const rating = side === 'w' ? game.whiteRating : side === 'b' ? game.blackRating : null;
+    const analysis = saved.get(game.id)?.analysis || game.analysis;
+    const accuracy = side === 'w' ? analysis?.whiteAccuracy : side === 'b' ? analysis?.blackAccuracy : null;
+    stats.textContent = [rating, accuracy != null ? `${accuracy}%` : ''].filter(Boolean).join(' · ');
+    if (accuracy != null) stats.setAttribute('aria-label', `Seu rating ${rating || 'indisponível'}, precisão ${accuracy}%`);
+    meta.className = 'game-details';
+    row.append(result, name, stats, meta);
     row.onclick = () => selectGame(game.id);
     host.append(row);
   }
@@ -293,9 +319,7 @@ function selectGame(id) {
   renderGame();
   if (active.analysis?.version !== ANALYSIS_VERSION) runAnalysis();
 }
-function switchView(view){if(view==='play'&&analysisRunning){notice('Aguarde a análise terminar para jogar contra o motor.');return}$$('.view').forEach(el=>el.classList.toggle('active',el.id===`view-${view}`));$$('.nav-button').forEach(el=>el.classList.toggle('active',el.dataset.view===view));$('body').classList.toggle('board-mode',view==='review'||view==='play');if(view==='library')renderLibrary();if(view==='play'&&!isPlayActive()&&!$('#setup-dialog').open)$('#setup-dialog').showModal()}
-function renderLibrary(brilliant=false){const host=$('#library-list');host.replaceChildren();const list=Store.read().games.filter(g=>!brilliant||(g.analysis?.version===ANALYSIS_VERSION&&g.analysis.tags.some(t=>t.category==='Brilhante')));$('#storage-usage').textContent=`${list.length} partidas · ${(Store.usage()/1024).toFixed(1)} KB`;if(!list.length){host.innerHTML='<div class="empty-list">Biblioteca vazia</div>';return}for(const game of list){const card=document.createElement('article');card.className='library-card';card.innerHTML=`<p>${escapeHtml(game.date||'PARTIDA')} · </p><h3>${escapeHtml(game.white)} × ${escapeHtml(game.black)}</h3><p>${game.moves?.length||0} lances · ${game.analysis?.whiteAccuracy??'—'}% / ${game.analysis?.blackAccuracy??'—'}%</p><div class="card-actions"><button class="text-button open-saved">Abrir →</button><button class="text-button danger-text remove-saved">Remover</button></div>`;card.querySelector('.open-saved').onclick=()=>selectGame(game.id);card.querySelector('.remove-saved').onclick=async()=>{try{await Cloud.remove(game);Store.remove(game.id);Store.clearDirty({[game.id]:Store.dirty()[game.id]});renderLibrary(brilliant);renderGameList()}catch(error){notice(error.message,true)}};host.append(card)}}
-function exportLibrary(){Store.exportData()}
+function switchView(view) { $$('.view').forEach(el => el.classList.toggle('active', el.id === `view-${view}`)); $('body').classList.toggle('board-mode', view === 'review'); }
 async function fetchGames(url){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);try{const response=await fetch(url,{signal:controller.signal});if(!response.ok)throw new Error(response.status===404?'Usuário ou arquivo não encontrado.':response.status===429?'Chess.com limitou as buscas. Aguarde um pouco e tente novamente.':'Chess.com não respondeu.');return await response.json()}catch(error){if(error.name==='AbortError')throw new Error('A busca demorou demais. Tente novamente.');throw error}finally{clearTimeout(timer)}}
 
 function setLoading(activeLoading,message='') { const indicator=$('#loading-indicator');indicator.hidden=!activeLoading;indicator.textContent=message||'Processando…'; }
@@ -336,9 +360,7 @@ async function runAnalysis() {
   }
 }
 
-$$('.nav-button').forEach(button => button.onclick = () => switchView(button.dataset.view));
 $('#back-to-hub').onclick = () => switchView('analyze');
-$('#back-play').onclick = () => switchView('analyze');
 $('#search-options').onclick = event => {
   const tools = $('#archive-tools');
   tools.hidden = !tools.hidden;
@@ -464,7 +486,6 @@ document.addEventListener('dabliu:session', async event => {
     $('#username').value = username;
     games = Store.read().games.slice().sort((a, b) => (b.playedAt || b.date || '').localeCompare(a.playedAt || a.date || ''));
     renderGameList();
-    if ($('#view-library').classList.contains('active')) renderLibrary();
   } catch (error) {
     if (Store.owner() === owner) notice(error.message, true);
   } finally {
@@ -512,8 +533,4 @@ $('#board').addEventListener('pointerdown',event=>{dragFrom=event.target.closest
 $('#board').addEventListener('pointerup',event=>{const to=document.elementFromPoint(event.clientX,event.clientY)?.closest('#board [data-square]')?.dataset.square;if(dragFrom&&to&&dragFrom!==to&&freeMode){playSquare(dragFrom);playSquare(to);ignoreClick=true;setTimeout(()=>{ignoreClick=false},0);}dragFrom=null;});
 $('#board').addEventListener('click',event=>{if(ignoreClick)return;playSquare(event.target.closest('[data-square]')?.dataset.square);});
 $('#filter-select').onclick=event=>{gameFilter=gameFilter==='all'?'saved':gameFilter==='saved'?'brilliant':'all';event.currentTarget.textContent=gameFilter==='all'?'Todas⌄':gameFilter==='saved'?'Salvas⌄':'Brilhantes⌄';renderGameList()};
-$('#library-export').onclick=exportLibrary;$('#import-trigger').onclick=()=>$('#import-file').click();$('#import-file').onchange=async event=>{const file=event.target.files?.[0];if(!file)return;await runExclusive(async()=>{try{await Store.importData(file);await saveGames(Store.read().games);renderLibrary();renderGameList();notice('Backup importado')}catch(error){notice(error.message,true)}finally{event.target.value=''}},'Importando backup…')};
-$('#brilliant-filter').onclick=event=>{event.currentTarget.classList.toggle('active');renderLibrary(event.currentTarget.classList.contains('active'))};$('#clear-library').onclick=()=>{if(confirm('Limpar todas as partidas salvas neste dispositivo?')){Store.clear();renderLibrary();renderGameList()}};
-
-initPlay({onFinished:game=>{saveGames([game]);renderLibrary()},onAnalyze:game=>{games=[game,...games.filter(item=>item.id!==game.id)];renderGameList();selectGame(game.id)}});
 renderBoard($('#board'),new Chess());renderGameList();
