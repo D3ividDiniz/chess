@@ -42,3 +42,13 @@ test('a queued write cannot run under a different account', async () => {
   await assert.rejects(second, /conta mudou/);
   assert.equal(calls.length, 1);
 });
+
+test('stores the Chess.com username even when no cursor exists yet', async () => {
+  const cloud = await load();
+  const calls = [];
+  cloud.connect({ rpc: async (name, data) => { calls.push({ name, data }); return { error: null }; } }, { id: 'user1' });
+  await cloud.advance('example', null);
+  assert.equal(calls[0].name, 'advance_chess_sync_for_user');
+  assert.equal(calls[0].data.latest, null);
+  assert.equal(calls[0].data.expected_user, 'user1');
+});

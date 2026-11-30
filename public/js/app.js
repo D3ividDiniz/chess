@@ -2,6 +2,7 @@ import {Chess} from '/vendor/chess.js';
 import * as Store from './storage.js';
 import * as Cloud from './cloud.js';
 import { recentArchives } from './sync.js';
+import { inferChessUsername } from './identity.js';
 import {pgnGame,analyze,ANALYSIS_VERSION} from './analyzer.js';
 import {start, search, configure} from './engine.js';
 import {winPercent, classify, tiers} from './classifier.js';
@@ -254,6 +255,13 @@ function renderMoveStrip(analysis) {
   } else if (!ply) host.scrollLeft = 0;
 }
 
+function rememberUsername(username) {
+  try { localStorage.setItem(`dabliu-chess-username:${Store.owner() || 'guest'}`, username); } catch {}
+}
+function knownUsername() {
+  try { return localStorage.getItem(`dabliu-chess-username:${Store.owner() || 'guest'}`) || ''; } catch { return ''; }
+}
+
 function gameSide(game) {
   if (!archiveUser) return null;
   return game.white.toLowerCase() === archiveUser ? 'w'
@@ -299,8 +307,8 @@ function renderGameList() {
     stats.className = 'game-stats';
     const rating = side === 'w' ? game.whiteRating : side === 'b' ? game.blackRating : null;
     const analysis = saved.get(game.id)?.analysis || game.analysis;
-    const accuracy = side === 'w' ? analysis?.whiteAccuracy : side === 'b' ? analysis?.blackAccuracy : null;
-    stats.textContent = [rating, accuracy != null ? `${accuracy}%` : ''].filter(Boolean).join(' · ');
+    const accuracy = analysis?.version === ANALYSIS_VERSION ? (side === 'w' ? analysis.whiteAccuracy : side === 'b' ? analysis.blackAccuracy : null) : null;
+    stats.textContent = [accuracy != null ? `${accuracy}%` : '', rating].filter(Boolean).join(' · ');
     if (accuracy != null) stats.setAttribute('aria-label', `Seu rating ${rating || 'indisponível'}, precisão ${accuracy}%`);
     meta.className = 'game-details';
     row.append(result, name, stats, meta);
@@ -399,6 +407,8 @@ async function loadArchive(latest) {
       await saveGames(games);
       games = Store.read().games.slice().sort((a, b) => (b.playedAt || b.date || '').localeCompare(a.playedAt || a.date || ''));
       archiveUser = username;
+      rememberUsername(username);
+      if (Cloud.signedIn()) await Cloud.advance(username, null);
       gameFilter = 'all';
       $('#filter-select').textContent = 'Todas';
       $('#archive-tools').hidden = true;
@@ -443,8 +453,9 @@ async function syncRecentGames() {
         Store.merge(batch);
         imported += batch.length;
       }
-      if (latest) await Cloud.advance(username, new Date(latest).toISOString());
+      await Cloud.advance(username, latest ? new Date(latest).toISOString() : null);
       archiveUser = username;
+      rememberUsername(username);
       games = Store.read().games.slice().sort((a, b) => (b.playedAt || b.date || '').localeCompare(a.playedAt || a.date || ''));
       gameFilter = 'all';
       $('#filter-select').textContent = 'Todas';
@@ -467,8 +478,8 @@ document.addEventListener('dabliu:session', async event => {
   resetVariation();
   switchView('analyze');
   games = Store.read().games.slice();
-  archiveUser = '';
-  $('#username').value = '';
+  archiveUser = knownUsername() || inferChessUsername(games);
+  $('#username').value = archiveUser;
   renderGameList();
   if (!owner) return;
   try {
@@ -485,9 +496,9 @@ document.addEventListener('dabliu:session', async event => {
     }
     const username = await Cloud.lastUsername();
     if (Store.owner() !== owner) return;
-    archiveUser = username;
-    $('#username').value = username;
     games = Store.read().games.slice().sort((a, b) => (b.playedAt || b.date || '').localeCompare(a.playedAt || a.date || ''));
+    archiveUser = username || knownUsername() || inferChessUsername(games);
+    $('#username').value = archiveUser;
     renderGameList();
   } catch (error) {
     if (Store.owner() === owner) notice(error.message, true);
@@ -552,4 +563,6 @@ $('#board').addEventListener('pointerdown',event=>{dragFrom=event.target.closest
 $('#board').addEventListener('pointerup',event=>{const to=document.elementFromPoint(event.clientX,event.clientY)?.closest('#board [data-square]')?.dataset.square;if(dragFrom&&to&&dragFrom!==to&&freeMode){playSquare(dragFrom);playSquare(to);ignoreClick=true;setTimeout(()=>{ignoreClick=false},0);}dragFrom=null;});
 $('#board').addEventListener('click',event=>{if(ignoreClick)return;playSquare(event.target.closest('[data-square]')?.dataset.square);});
 $('#filter-select').onclick=event=>{gameFilter=gameFilter==='all'?'saved':gameFilter==='saved'?'brilliant':'all';event.currentTarget.textContent=gameFilter==='all'?'Todas⌄':gameFilter==='saved'?'Salvas⌄':'Brilhantes⌄';renderGameList()};
+archiveUser = knownUsername() || inferChessUsername(games);
+if (archiveUser) $('#username').value = archiveUser;
 renderBoard($('#board'),new Chess());renderGameList();

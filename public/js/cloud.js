@@ -84,7 +84,6 @@ export async function cursor(username) {
 }
 
 export async function advance(username, timestamp) {
-  if (!timestamp) return;
   const user = currentUser, ticket = generation;
   const { error } = await client.rpc('advance_chess_sync_for_user', { account: username, latest: timestamp, expected_user: user });
   if (error) throw new Error('Os jogos foram salvos, mas não foi possível registrar a sincronização.');
