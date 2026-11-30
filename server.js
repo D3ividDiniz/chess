@@ -16,17 +16,17 @@ app.use((req, res, next) => {
 app.get('/health', (_req, res) => res.json({ status: 'ok', app: 'peleleca' }));
 app.get('/api/chess/:username/games/archives', async (req, res) => {
   try {
-    const upstream = await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(req.params.username)}/games/archives`, { headers: { 'User-Agent': 'Peleleca Chess Studio (personal game review)' } });
+    const upstream = await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(req.params.username)}/games/archives`, { headers: { 'User-Agent': 'Peleleca Chess Studio (personal game review)' }, signal: AbortSignal.timeout(45000) });
     res.status(upstream.status).type('json').send(await upstream.text());
-  } catch { res.status(502).json({ error: 'Chess.com não respondeu. Tente novamente.' }); }
+  } catch (error) { res.status(error.name === 'TimeoutError' ? 504 : 502).json({ error: 'Chess.com não respondeu. Tente novamente.' }); }
 });
 app.get('/api/chess/:username/games/:year/:month', async (req, res) => {
   try {
     const { username, year, month } = req.params;
     if (!/^\d{4}$/.test(year) || !/^\d{2}$/.test(month) || +month < 1 || +month > 12) return res.status(400).json({ error: 'Data inválida.' });
-    const upstream = await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(username)}/games/${year}/${month}`, { headers: { 'User-Agent': 'Peleleca Chess Studio (personal game review)' } });
+    const upstream = await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(username)}/games/${year}/${month}`, { headers: { 'User-Agent': 'Peleleca Chess Studio (personal game review)' }, signal: AbortSignal.timeout(45000) });
     res.status(upstream.status).type('json').send(await upstream.text());
-  } catch { res.status(502).json({ error: 'Chess.com não respondeu. Tente novamente.' }); }
+  } catch (error) { res.status(error.name === 'TimeoutError' ? 504 : 502).json({ error: 'Chess.com não respondeu. Tente novamente.' }); }
 });
 app.get('/vendor/supabase.js', (_req, res) => res.sendFile(path.join(__dirname, 'node_modules', '@supabase', 'supabase-js', 'dist', 'umd', 'supabase.js')));
 app.use('/vendor', express.static(path.join(__dirname, 'public', 'vendor'), { maxAge: '1d' }));

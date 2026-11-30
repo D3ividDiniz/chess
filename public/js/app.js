@@ -4,6 +4,7 @@ import * as Cloud from './cloud.js';
 import * as Pending from './pending.js';
 import { recentArchives } from './sync.js';
 import { inferChessUsername } from './identity.js';
+import { resumeImport } from './history-import.js';
 import {pgnGame,analyze,ANALYSIS_VERSION} from './analyzer.js';
 import {start, search, configure} from './engine.js';
 import {winPercent, classify, tiers} from './classifier.js';
@@ -333,7 +334,37 @@ function selectGame(id) {
   if (active.analysis?.version !== ANALYSIS_VERSION) runAnalysis();
 }
 function switchView(view) { $$('.view').forEach(el => el.classList.toggle('active', el.id === `view-${view}`)); $('body').classList.toggle('board-mode', view === 'review'); }
-async function fetchGames(url){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);try{const response=await fetch(url,{signal:controller.signal});if(!response.ok)throw new Error(response.status===404?'Usuário ou arquivo não encontrado.':response.status===429?'Chess.com limitou as buscas. Aguarde um pouco e tente novamente.':'Chess.com não respondeu.');return await response.json()}catch(error){if(error.name==='AbortError')throw new Error('A busca demorou demais. Tente novamente.');throw error}finally{clearTimeout(timer)}}
+async function fetchGames(url, timeout = 25000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) {
+      const error = new Error(response.status === 404 ? 'Usuário ou arquivo não encontrado.' : response.status === 429 ? 'Chess.com limitou as buscas.' : 'Chess.com não respondeu.');
+      error.retryable = response.status === 429 || response.status >= 500;
+      throw error;
+    }
+    return await response.json();
+  } catch (error) {
+    if (error.name === 'AbortError' || error instanceof TypeError) {
+      const failure = new Error('A consulta ao Chess.com demorou demais ou perdeu a conexão.');
+      failure.retryable = true;
+      throw failure;
+    }
+    throw error;
+  } finally { clearTimeout(timer); }
+}
+
+async function fetchHistory(url, label) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try { return await fetchGames(url, 50000); }
+    catch (error) {
+      if (!error.retryable || attempt === 3 || batchPause) throw error;
+      batchStatus(`Chess.com demorou no ${label}. Tentando novamente (${attempt + 1} de 3)…`);
+      await new Promise(resolve => setTimeout(resolve, attempt * 2000));
+    }
+  }
+}
 
 function setLoading(activeLoading,message='') { const indicator=$('#loading-indicator');indicator.hidden=!activeLoading;indicator.textContent=message||'Processando…'; }
 document.addEventListener('peleleca:busy',event=>setLoading(event.detail.active,event.detail.message));
@@ -574,16 +605,24 @@ $('#history-import').onclick = async () => {
   batchRunning = true; batchPause = false;
   $('#history-pause').hidden = false;
   let imported = 0;
-  const limit = $('#history-import-count').value === 'all' ? Infinity : Number($('#history-import-count').value);
+  const selection = $('#history-import-count').value;
+  const limit = selection === 'all' ? Infinity : Number(selection);
+  const checkpointKey = `dabliu-import:${user}:${username}:${selection}:${from}:${to}`;
+  let checkpoint = null;
+  try { checkpoint = JSON.parse(localStorage.getItem(checkpointKey) || 'null'); } catch {}
   try {
     const base = `/api/chess/${encodeURIComponent(username)}/games`;
-    const result = await fetchGames(`${base}/archives`);
+    const result = await fetchHistory(`${base}/archives`, 'histórico');
     const months = (result.archives || []).map(url => url.match(/(\d{4}\/\d{2})$/)?.[1]).filter(Boolean)
       .filter(month => (!from || month >= from.slice(0, 7).replace('-', '/')) && (!to || month <= to.slice(0, 7).replace('-', '/'))).reverse();
+    const resumed = resumeImport(months, checkpoint);
+    imported = resumed.imported;
+    const startIndex = resumed.startIndex;
     for (const [index, month] of months.entries()) {
+      if (index < startIndex) continue;
       if (batchPause || imported >= limit || Store.owner() !== user) break;
       batchStatus(`Importando mês ${index + 1} de ${months.length} · ${imported} partidas`, index, months.length);
-      const data = await fetchGames(`${base}/${month}`);
+      const data = await fetchHistory(`${base}/${month}`, `mês ${month}`);
       const selected = [];
       for (const item of (data.games || []).slice().reverse()) {
         if (selected.length + imported >= limit) break;
@@ -595,14 +634,19 @@ $('#history-import').onclick = async () => {
       await Cloud.save(selected);
       if (Store.owner() !== user) throw new Error('A conta mudou durante a importação.');
       Store.merge(selected); imported += selected.length;
+      try { localStorage.setItem(checkpointKey, JSON.stringify({ lastMonth: month, imported })); } catch {}
+      games = Store.read().games.slice();
+      archiveUser = username;
+      renderGameList();
     }
     if (Store.owner() !== user) throw new Error('A conta mudou durante a importação.');
     await Cloud.advance(username, null);
     archiveUser = username; rememberUsername(username); $('#username').value = username;
     games = Store.read().games.slice().sort((a,b) => (b.playedAt || b.date || '').localeCompare(a.playedAt || a.date || ''));
     renderGameList();
+    if (!batchPause) { try { localStorage.removeItem(checkpointKey); } catch {} }
     batchStatus(`${batchPause ? 'Importação pausada' : 'Importação concluída'} · ${imported} partidas.`);
-  } catch (error) { batchStatus(error.message); }
+  } catch (error) { batchStatus(`${error.message} ${imported} partidas já foram salvas. Toque em Importar para continuar.`); }
   finally { batchRunning = false; $('#history-pause').hidden = true; }
 };
 
