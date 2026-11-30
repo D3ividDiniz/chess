@@ -85,3 +85,14 @@ test('17.Nxf7 does not offer a knight that could escape the trap on h8', () => {
   const game = pgnGame(`[SetUp "1"]\n[FEN "${position}"]\n\n17. Nxf7 *`, 'nxf7');
   assert.deepEqual(sacrificeReplies(game.moves[0]), []);
 });
+
+test('quick review returns accuracy and candidate classifications at its requested depth', async () => {
+  const game = pgnGame('1. d4 d5 2. Nf3 *', 'quick');
+  calls.length = 0;
+  const result = await analyze(game, 8, () => {}, { quick: true });
+  assert.equal(result.analysis.depth, 8);
+  assert.equal(result.analysis.tags.length, game.moves.length);
+  assert.ok(Number.isFinite(result.analysis.whiteAccuracy));
+  assert.ok(Number.isFinite(result.analysis.blackAccuracy));
+  assert.ok(calls.every(call => call.depth === 8));
+});
