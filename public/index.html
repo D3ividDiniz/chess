@@ -2,17 +2,17 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#11140f">
   <meta name="description" content="Analise partidas e jogue xadrez contra Stockfish.">
   <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/css/styles.css">
-  <title>Peleleca</title>
+  <title>Dabliu Chess</title>
 </head>
 <body data-theme="green">
   <header class="appbar">
     <button class="home-button" data-view="analyze" aria-label="Início">♟</button>
-    <strong id="screen-title">Partidas</strong>
+    <strong id="screen-title">Dabliu Chess</strong>
     <div class="appbar-actions"><button class="icon-button" data-async id="backup" title="Exportar backup" aria-label="Exportar backup">⇧</button><button class="icon-button" data-async id="import-trigger" title="Importar backup" aria-label="Importar backup">⇩</button><input id="import-file" type="file" accept="application/json,.json" hidden></div>
   </header>
   <div id="notice" class="notice" role="status" hidden></div><div id="loading-indicator" class="loading-indicator" role="status" hidden>Processando…</div>
@@ -34,7 +34,9 @@
       <div class="review-layout"><div class="eval-meter"><div id="eval-white" class="eval-white"></div><span id="eval-label">—</span></div><div class="board-wrap"><div class="board-coords top-coords"><span>a</span><span>b</span><span>c</span><span>d</span><span>e</span><span>f</span><span>g</span><span>h</span></div><div id="board" class="board" aria-label="Tabuleiro de análise"></div><div class="board-coords bottom-coords"><span>a</span><span>b</span><span>c</span><span>d</span><span>e</span><span>f</span><span>g</span><span>h</span></div><svg id="arrows" class="arrow-layer" viewBox="0 0 800 800" aria-hidden="true"><defs><marker id="green-head" markerWidth="8" markerHeight="8" refX="5" refY="3" orient="auto"><path d="M0,0 L0,6 L6,3 z" fill="#c7fb7b"/></marker><marker id="blue-head" markerWidth="8" markerHeight="8" refX="5" refY="3" orient="auto"><path d="M0,0 L0,6 L6,3 z" fill="#65b4ff"/></marker></defs><path id="best-arrow" class="arrow best-arrow" marker-end="url(#green-head)"/><path id="played-arrow" class="arrow played-arrow" marker-end="url(#blue-head)"/></svg></div></div>
       <div class="board-controls"><button id="first-move" aria-label="Primeiro lance">|‹</button><button id="prev-move" aria-label="Lance anterior">‹</button><span id="move-counter">—</span><button id="next-move" aria-label="Próximo lance">›</button><button id="last-move" aria-label="Último lance">›|</button><button id="flip-board" aria-label="Virar tabuleiro">⟳</button><button id="theme-open" aria-label="Tema do tabuleiro">◐</button><button id="analyze-button" data-async class="analyze-button" disabled>Analisar</button></div>
       <div id="theme-picker" class="theme-picker" hidden><button data-theme-choice="green">Verde</button><button data-theme-choice="purple">Lilás</button><button data-theme-choice="blue">Azul</button><button data-theme-choice="wood">Madeira</button></div>
+      <div class="review-actions"><button id="mode-toggle" type="button">⌕ &nbsp; Análise livre</button><button id="best-toggle" type="button">↗ &nbsp; Melhor lance</button><button id="variation-reset" type="button" hidden>↶ &nbsp; Voltar à partida</button></div>
       <div id="moves" class="moves"><span class="subtle">Selecione uma partida.</span></div>
+      <div class="insight-card" aria-live="polite"><span class="insight-icon" id="insight-icon">♟</span><div><strong id="insight-title">Sua revisão começa aqui</strong><p id="insight-detail">Avance pelos lances para explorar a partida.</p></div></div>
       <div class="analysis-footer"><span id="review-result"> </span><span id="analysis-progress"></span><span id="move-feedback">Análise pendente</span><button id="save-analysis" class="text-button" hidden>Salvar</button></div>
     </section>
 

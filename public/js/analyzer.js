@@ -16,7 +16,7 @@ export function pgnGame(pgn, id) {
   catch { throw new Error('Não consegui ler este PGN. Confira a partida e tente novamente.'); }
   const history = chess.history({ verbose: true });
   if (!history.length) throw new Error('Esta partida não tem lances válidos para analisar.');
-  const replay = new Chess();
+  const replay = new Chess(history[0].before);
   const moves = history.map(move => {
     const before = replay.fen();
     const played = replay.move(move);
@@ -64,20 +64,36 @@ function sideWin(whiteScore, color) {
 
 export async function analyze(game, depth, onProgress = () => {}) {
   const losses = { w: [], b: [] }, evals = [], bestMoves = [], tags = [];
-  await configure({ skill: 20, elo: 2800 });
+  await configure({ skill: 20, elo: 2800, unlimited: true });
   const initial = await search(game.moves[0].before, { depth });
   let before = { whiteCp: scoreToWhite(game.moves[0].before, initial.info), best: initial.best, mateWinner: mateWinner(game.moves[0].before, initial.info) };
   evals.push(before.whiteCp);
   onProgress(0, game.moves.length);
   for (let index = 0; index < game.moves.length; index += 1) {
     const move = game.moves[index];
-    const afterSearch = await search(move.after, { depth });
+    const afterPosition = new Chess(move.after);
+    const afterSearch = afterPosition.isCheckmate() ? { best: null, info: {kind:'mate', value: 0} } : afterPosition.isDraw() ? {best:null, info:{kind:'cp', value:0}} : await search(move.after, { depth });
     const afterWhiteCp = scoreToWhite(move.after, afterSearch.info);
     const beforeWin = sideWin(before.whiteCp, move.color);
     const afterWin = sideWin(afterWhiteCp, move.color);
     const loss = Math.max(0, beforeWin - afterWin);
-    const replyFen = game.moves[index + 1]?.after || move.after;
-    const sacrifice = material(move.before, move.color) - material(replyFen, move.color) > 0;
+    // Verify an offered piece with the engine, including when the opponent declined it.
+    // This is a conservative heuristic; labels are not Chess.com's classifications.
+    let sacrifice = false;
+    if (move.uci === before.best && loss <= 2.5 && !move.pawn) {
+      const reply = new Chess(move.after);
+      for (const candidate of reply.moves({ verbose: true })) {
+        if (!candidate.captured || candidate.captured === 'p') continue;
+        const probe = new Chess(move.after);
+        probe.move(candidate);
+        if (material(move.before, move.color) - material(probe.fen(), move.color) < 2) continue;
+        if (probe.isCheckmate()) continue;
+        const response = probe.isDraw() ? {info:{kind:'cp',value:0}} : await search(probe.fen(), {depth: Math.max(8, depth)});
+        if (!response.info?.kind) continue;
+        const acceptedWin = sideWin(scoreToWhite(probe.fen(), response.info), move.color);
+        if (acceptedWin >= 50 && beforeWin - acceptedWin <= 5) { sacrifice = true; break; }
+      }
+    }
     const preservesWinningMate = afterSearch.info?.kind === 'mate' && afterSearch.info.value < 0;
     const forcedMateMiss = before.mateWinner === move.color && !preservesWinningMate;
     const category = classify({
@@ -94,7 +110,7 @@ export async function analyze(game, depth, onProgress = () => {}) {
   return {
     ...game,
     analysis: {
-      depth, evals, bestMoves, tags,
+      version: 2, depth, evals, bestMoves, tags,
       whiteAccuracy: accuracy(losses.w), blackAccuracy: accuracy(losses.b),
       analyzedAt: new Date().toISOString(),
     },

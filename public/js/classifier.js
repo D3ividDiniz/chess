@@ -1,6 +1,7 @@
 export const tiers = {
   Brilhante: { symbol: '!!', tone: 'brilliant' },
   Excelente: { symbol: '!', tone: 'excellent' },
+  'Melhor': { symbol: '★', tone: 'very-good' },
   'Muito Bom': { symbol: '✓', tone: 'very-good' },
   Bom: { symbol: '·', tone: 'good' },
   Imprecisão: { symbol: '?!', tone: 'inaccuracy' },
@@ -17,7 +18,8 @@ export function classify({ loss, bestMatch, beforeWin, afterWin, sacrifice, pawn
   if (forcedMateMiss || loss > 20) return 'Erro Grave';
   if (sacrifice && !pawn && loss <= 2.5 && beforeWin < 92) return 'Brilhante';
   if (bestMatch && beforeWin < 92 && afterWin - beforeWin > 5) return 'Excelente';
-  if (bestMatch || loss <= 1.25) return 'Muito Bom';
+  if (bestMatch) return 'Melhor';
+  if (loss <= 1.25) return 'Muito Bom';
   if (loss <= 5) return 'Bom';
   if (loss <= 10) return 'Imprecisão';
   if (loss <= 20) return 'Erro';

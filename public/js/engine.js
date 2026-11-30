@@ -119,11 +119,11 @@ function enqueue(task) {
 
 export function start() { return boot(); }
 
-export function configure({ skill = 10, elo = 1800 } = {}) {
+export function configure({ skill = 10, elo = 1800, unlimited = false } = {}) {
   return enqueue(async () => {
     await boot();
     worker.postMessage(`setoption name Skill Level value ${Math.max(0, Math.min(20, skill))}`);
-    worker.postMessage('setoption name UCI_LimitStrength value true');
+    worker.postMessage(`setoption name UCI_LimitStrength value ${unlimited ? 'false' : 'true'}`);
     worker.postMessage(`setoption name UCI_Elo value ${Math.max(800, Math.min(2800, elo))}`);
     worker.postMessage('setoption name MultiPV value 1');
     await waitReady();
