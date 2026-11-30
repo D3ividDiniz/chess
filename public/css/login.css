@@ -77,3 +77,5 @@
   color: var(--muted);
   font-size: 13px;
 }
+
+.account-actions { display: flex; align-items: center; gap: 20px; }

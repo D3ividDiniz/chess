@@ -30,6 +30,7 @@ function showError(message) {
 
 function renderSession(user) {
   loginPage.hidden = Boolean(user) || guestSession();
+  document.querySelector('meta[name="theme-color"]').content = loginPage.hidden ? getComputedStyle(document.body).getPropertyValue('--bg').trim() : '#f5f6f3';
   accountButton.textContent = user ? 'Sair da conta' : 'Entrar na conta';
   accountButton.dataset.signedIn = user ? 'true' : 'false';
 }
@@ -37,6 +38,7 @@ function renderSession(user) {
 guestButton.addEventListener('click', () => {
   setGuestSession(true);
   loginPage.hidden = true;
+  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.body).getPropertyValue('--bg').trim();
 });
 
 loginButton.addEventListener('click', async () => {
@@ -63,6 +65,7 @@ accountButton.addEventListener('click', async () => {
     setGuestSession(false);
     showError('');
     loginPage.hidden = false;
+    document.querySelector('meta[name="theme-color"]').content = '#f5f6f3';
     return;
   }
   accountButton.disabled = true;
@@ -87,6 +90,7 @@ if (client) {
   client.auth.onAuthStateChange((_event, session) => {
     if (session?.user) setGuestSession(false);
     renderSession(session?.user || null);
+    setTimeout(() => document.dispatchEvent(new CustomEvent('dabliu:session', { detail: { client, user: session?.user || null } })), 0);
   });
 } else {
   showError('Não foi possível carregar o login. Tente novamente mais tarde.');

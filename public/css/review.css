@@ -3,6 +3,7 @@
   --text: #f5f1e9; --muted: #b0b3bd; --lime: #c2e592; --dark-ink: #1d2419;
   --square-light: #f0dbb8; --square-dark: #a57856;
 }
+html { background-color: var(--bg); }
 .appbar { display: none; }
 .app-shell { top: env(safe-area-inset-top, 0px); }
 button, summary { -webkit-tap-highlight-color: transparent; }

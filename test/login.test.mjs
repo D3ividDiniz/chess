@@ -19,7 +19,10 @@ function setup(hasClient = true) {
     async signOut(options) { calls.push(options); return { error: null }; },
   } };
   const context = {
-    document: { querySelector: selector => elements[selector.slice(1)] },
+    document: { body: {}, querySelector: selector => selector.startsWith('meta') ? { content: '' } : elements[selector.slice(1)], dispatchEvent() {} },
+    getComputedStyle: () => ({ getPropertyValue: () => '#1b1d22' }),
+    setTimeout: fn => fn(),
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
     window: { location: { origin: 'https://www.dabliuchess.space', hash: '' }, ...(hasClient ? { supabase: { createClient: () => client } } : {}) },
     sessionStorage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key) },
     URLSearchParams,

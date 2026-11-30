@@ -1,5 +1,7 @@
 import {Chess} from '/vendor/chess.js';
 import * as Store from './storage.js';
+import * as Cloud from './cloud.js';
+import { recentArchives } from './sync.js';
 import {pgnGame,analyze,ANALYSIS_VERSION} from './analyzer.js';
 import {start, search, configure} from './engine.js';
 import {winPercent, classify, tiers} from './classifier.js';
@@ -10,6 +12,7 @@ import {runExclusive, isBusy} from './busy.js';
 
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 let games=[],active=null,ply=0,flipped=false,gameFilter='all', archiveUser='';
+let hydrationOwner = null;
 let freeMode=false, variation=[], variationCursor=0, selectedSquare=null, showBest=false, liveResult=null, liveRequest=0, analysisRunning=false;
 function currentChess(){ const start=active?.moves?.[0]?.before; const chess=start?new Chess(start):new Chess(); for(let i=0;i<ply;i++)chess.move(active.moves[i].san); for(let i=0;i<variationCursor;i++)chess.move(variation[i]); return chess; }
 function resetVariation(){ variation=[]; variationCursor=0; selectedSquare=null; liveResult=null; liveRequest++; }
@@ -60,6 +63,18 @@ async function evaluateVariation() {
 }
 
 let partialAnalysis, analysisError=false;
+
+async function saveGames(items) {
+  Store.merge(items);
+  if (!Cloud.signedIn()) return;
+  const owner = Store.owner();
+  try {
+    const marked = Store.markDirty(items);
+    if (hydrationOwner === owner) return;
+    await Cloud.save(items);
+    if (Store.owner() === owner) Store.clearDirty(marked);
+  } catch (error) { notice(Store.isDurable() ? error.message : `${error.message} Mantenha a página aberta para não perder os dados.`, true); }
+}
 
 function notice(msg,error=false){const el=$('#notice');el.textContent=msg;el.classList.toggle('error',error);el.hidden=false;clearTimeout(notice.timer);notice.timer=setTimeout(()=>el.hidden=true,4000)}
 function squareName(r,c){return'abcdefgh'[flipped?7-c:c]+(flipped?r+1:8-r)}
@@ -279,7 +294,7 @@ function selectGame(id) {
   if (active.analysis?.version !== ANALYSIS_VERSION) runAnalysis();
 }
 function switchView(view){if(view==='play'&&analysisRunning){notice('Aguarde a análise terminar para jogar contra o motor.');return}$$('.view').forEach(el=>el.classList.toggle('active',el.id===`view-${view}`));$$('.nav-button').forEach(el=>el.classList.toggle('active',el.dataset.view===view));$('body').classList.toggle('board-mode',view==='review'||view==='play');if(view==='library')renderLibrary();if(view==='play'&&!isPlayActive()&&!$('#setup-dialog').open)$('#setup-dialog').showModal()}
-function renderLibrary(brilliant=false){const host=$('#library-list');host.replaceChildren();const list=Store.read().games.filter(g=>!brilliant||(g.analysis?.version===ANALYSIS_VERSION&&g.analysis.tags.some(t=>t.category==='Brilhante')));$('#storage-usage').textContent=`${list.length} partidas · ${(Store.usage()/1024).toFixed(1)} KB`;if(!list.length){host.innerHTML='<div class="empty-list">Biblioteca vazia</div>';return}for(const game of list){const card=document.createElement('article');card.className='library-card';card.innerHTML=`<p>${escapeHtml(game.date||'PARTIDA')} · </p><h3>${escapeHtml(game.white)} × ${escapeHtml(game.black)}</h3><p>${game.moves?.length||0} lances · ${game.analysis?.whiteAccuracy??'—'}% / ${game.analysis?.blackAccuracy??'—'}%</p><div class="card-actions"><button class="text-button open-saved">Abrir →</button><button class="text-button danger-text remove-saved">Remover</button></div>`;card.querySelector('.open-saved').onclick=()=>selectGame(game.id);card.querySelector('.remove-saved').onclick=()=>{Store.remove(game.id);renderLibrary(brilliant)};host.append(card)}}
+function renderLibrary(brilliant=false){const host=$('#library-list');host.replaceChildren();const list=Store.read().games.filter(g=>!brilliant||(g.analysis?.version===ANALYSIS_VERSION&&g.analysis.tags.some(t=>t.category==='Brilhante')));$('#storage-usage').textContent=`${list.length} partidas · ${(Store.usage()/1024).toFixed(1)} KB`;if(!list.length){host.innerHTML='<div class="empty-list">Biblioteca vazia</div>';return}for(const game of list){const card=document.createElement('article');card.className='library-card';card.innerHTML=`<p>${escapeHtml(game.date||'PARTIDA')} · </p><h3>${escapeHtml(game.white)} × ${escapeHtml(game.black)}</h3><p>${game.moves?.length||0} lances · ${game.analysis?.whiteAccuracy??'—'}% / ${game.analysis?.blackAccuracy??'—'}%</p><div class="card-actions"><button class="text-button open-saved">Abrir →</button><button class="text-button danger-text remove-saved">Remover</button></div>`;card.querySelector('.open-saved').onclick=()=>selectGame(game.id);card.querySelector('.remove-saved').onclick=async()=>{try{await Cloud.remove(game);Store.remove(game.id);Store.clearDirty({[game.id]:Store.dirty()[game.id]});renderLibrary(brilliant);renderGameList()}catch(error){notice(error.message,true)}};host.append(card)}}
 function exportLibrary(){Store.exportData()}
 async function fetchGames(url){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);try{const response=await fetch(url,{signal:controller.signal});if(!response.ok)throw new Error(response.status===404?'Usuário ou arquivo não encontrado.':response.status===429?'Chess.com limitou as buscas. Aguarde um pouco e tente novamente.':'Chess.com não respondeu.');return await response.json()}catch(error){if(error.name==='AbortError')throw new Error('A busca demorou demais. Tente novamente.');throw error}finally{clearTimeout(timer)}}
 
@@ -290,6 +305,7 @@ document.addEventListener('submit',event=>{if(isBusy()){event.preventDefault();e
 document.addEventListener('keydown',event=>{if(isBusy()){event.preventDefault();event.stopImmediatePropagation()}},true);
 async function runAnalysis() {
   const game = active;
+  const owner = Store.owner();
   if (!game || analysisRunning || game.analysis?.version === ANALYSIS_VERSION) return;
   analysisRunning = true;
   analysisError = false;
@@ -302,9 +318,10 @@ async function runAnalysis() {
       partialAnalysis = snapshot;
       if (!index || index === total || index === ply) renderGame();
     });
+    if (Store.owner() !== owner) return;
     games = games.map(item => item.id === result.id ? result : item);
     if (active === game) active = result;
-    try { Store.save(result); } catch (error) { notice(error.message, true); }
+    if (Store.owner() === owner) await saveGames([result]);
     renderGameList();
   } catch (error) {
     if (active === game) {
@@ -348,9 +365,14 @@ async function loadArchive(latest) {
       const data = await fetchGames(`${base}/${year}/${month}`);
       games = (data.games || []).slice().reverse().flatMap((game, index) => {
         if (game.rules && game.rules !== 'chess') return [];
-        try { return [pgnGame(game.pgn, game.url || `${username}-${year}-${month}-${index}`)]; }
+        try {
+          const parsed = pgnGame(game.pgn, game.url || `${username}-${year}-${month}-${index}`);
+          if (Number.isFinite(game.end_time)) parsed.playedAt = new Date(game.end_time * 1000).toISOString();
+          return [parsed];
+        }
         catch { return []; }
       });
+      await saveGames(games);
       archiveUser = username;
       gameFilter = 'all';
       $('#filter-select').textContent = 'Todas';
@@ -362,9 +384,97 @@ async function loadArchive(latest) {
     } catch (error) { notice(error.message, true); }
   }, 'Buscando partidas…');
 }
+
+async function syncRecentGames() {
+  if (!Cloud.signedIn()) return notice('Entre na conta para sincronizar suas partidas.', true);
+  const username = $('#username').value.trim().toLowerCase();
+  if (!username) return notice('Digite seu usuário do Chess.com.', true);
+  const owner = Store.owner();
+  await runExclusive(async () => {
+    try {
+      const base = `/api/chess/${encodeURIComponent(username)}/games`;
+      const since = await Cloud.cursor(username);
+      const archives = (await fetchGames(`${base}/archives`)).archives || [];
+      const selected = recentArchives(archives, since);
+      let latest = since ? Date.parse(since) : 0;
+      let imported = 0;
+      for (const month of selected) {
+        const data = await fetchGames(`${base}/${month}`);
+        const batch = [];
+        for (const item of data.games || []) {
+          if (item.rules && item.rules !== 'chess') continue;
+          if (!item.url || !Number.isFinite(item.end_time)) throw new Error('O Chess.com retornou uma partida sem identificação ou horário. Tente sincronizar novamente.');
+          const played = item.end_time * 1000;
+          if (since && played < Date.parse(since)) continue;
+          try {
+            const game = pgnGame(item.pgn, item.url);
+            game.playedAt = new Date(played).toISOString();
+            batch.push(game);
+            latest = Math.max(latest, played);
+          } catch { throw new Error('Não foi possível ler uma partida do Chess.com. Tente sincronizar novamente.'); }
+        }
+        if (Store.owner() !== owner) throw new Error('A conta mudou durante a sincronização.');
+        await Cloud.save(batch);
+        Store.merge(batch);
+        imported += batch.length;
+      }
+      if (latest) await Cloud.advance(username, new Date(latest).toISOString());
+      archiveUser = username;
+      games = Store.read().games.slice().sort((a, b) => (b.playedAt || b.date || '').localeCompare(a.playedAt || a.date || ''));
+      gameFilter = 'all';
+      $('#filter-select').textContent = 'Todas';
+      renderGameList();
+      notice(imported ? 'Partidas sincronizadas.' : 'Suas partidas estão atualizadas.');
+    } catch (error) { notice(error.message, true); }
+  }, 'Sincronizando partidas…');
+}
+$('#sync-games').onclick = syncRecentGames;
+
+document.addEventListener('dabliu:session', async event => {
+  const { client, user } = event.detail;
+  const owner = user?.id || null;
+  if (owner === Store.owner() && Cloud.signedIn() === Boolean(owner)) return;
+  Cloud.connect(client, user);
+  hydrationOwner = owner;
+  $('#sync-games').disabled = Boolean(owner);
+  Store.setOwner(owner);
+  active = null;
+  resetVariation();
+  switchView('analyze');
+  games = Store.read().games.slice();
+  archiveUser = '';
+  $('#username').value = '';
+  renderGameList();
+  if (!owner) return;
+  try {
+    const remote = await Cloud.load();
+    if (Store.owner() !== owner) return;
+    Store.reconcile(remote);
+    while (Store.owner() === owner) {
+      const pending = Store.dirty();
+      const unsent = Store.read().games.filter(game => pending[game.id]);
+      if (!unsent.length) break;
+      await Cloud.save(unsent);
+      if (Store.owner() !== owner) return;
+      Store.clearDirty(pending);
+    }
+    const username = await Cloud.lastUsername();
+    if (Store.owner() !== owner) return;
+    archiveUser = username;
+    $('#username').value = username;
+    games = Store.read().games.slice().sort((a, b) => (b.playedAt || b.date || '').localeCompare(a.playedAt || a.date || ''));
+    renderGameList();
+    if ($('#view-library').classList.contains('active')) renderLibrary();
+  } catch (error) {
+    if (Store.owner() === owner) notice(error.message, true);
+  } finally {
+    if (Store.owner() === owner) { hydrationOwner = null; $('#sync-games').disabled = false; }
+  }
+});
+
 $('#chess-form').onsubmit = event => { event.preventDefault(); loadArchive($('#archive-tools').hidden); };
 $('#archives').onclick = () => loadArchive(true);
-$('#pgn-form').onsubmit=event=>{event.preventDefault();try{const game=pgnGame($('#pgn-input').value,`local-${crypto.randomUUID()}`);games.unshift(game);renderGameList();selectGame(game.id)}catch(error){notice(error.message,true)}};
+$('#pgn-form').onsubmit=event=>{event.preventDefault();try{const game=pgnGame($('#pgn-input').value,`local-${crypto.randomUUID()}`);games.unshift(game);saveGames([game]);renderGameList();selectGame(game.id)}catch(error){notice(error.message,true)}};
 $('#analyze-button').onclick=runAnalysis;
 function setPly(next){if(variationCursor&&next<ply){variationCursor--;liveResult=null;renderGame();if(variationCursor)evaluateVariation();return}if(variation.length&&next>ply&&variationCursor<variation.length){variationCursor++;liveResult=null;renderGame();evaluateVariation();return}resetVariation();ply=Math.max(0,Math.min(active?.moves.length||0,next));reviewSound(active?.moves?.[ply-1]);renderGame()}
 $('#first-move').onclick=()=>{$('#review-menu').close();resetVariation();setPly(0)};$('#prev-move').onclick=()=>setPly(ply-1);$('#next-move').onclick=()=>setPly(ply+1);$('#last-move').onclick=()=>{$('#review-menu').close();resetVariation();setPly(active?.moves.length||0)};$('#flip-board').onclick=()=>{flipped=!flipped;$('#review-menu').close();renderGame()};$('#moves').onclick=event=>{const button=event.target.closest('[data-ply]');if(button){resetVariation();setPly(+button.dataset.ply)}};
@@ -402,8 +512,8 @@ $('#board').addEventListener('pointerdown',event=>{dragFrom=event.target.closest
 $('#board').addEventListener('pointerup',event=>{const to=document.elementFromPoint(event.clientX,event.clientY)?.closest('#board [data-square]')?.dataset.square;if(dragFrom&&to&&dragFrom!==to&&freeMode){playSquare(dragFrom);playSquare(to);ignoreClick=true;setTimeout(()=>{ignoreClick=false},0);}dragFrom=null;});
 $('#board').addEventListener('click',event=>{if(ignoreClick)return;playSquare(event.target.closest('[data-square]')?.dataset.square);});
 $('#filter-select').onclick=event=>{gameFilter=gameFilter==='all'?'saved':gameFilter==='saved'?'brilliant':'all';event.currentTarget.textContent=gameFilter==='all'?'Todas⌄':gameFilter==='saved'?'Salvas⌄':'Brilhantes⌄';renderGameList()};
-$('#library-export').onclick=exportLibrary;$('#import-trigger').onclick=()=>$('#import-file').click();$('#import-file').onchange=async event=>{const file=event.target.files?.[0];if(!file)return;await runExclusive(async()=>{try{await Store.importData(file);renderLibrary();renderGameList();notice('Backup importado')}catch(error){notice(error.message,true)}finally{event.target.value=''}},'Importando backup…')};
+$('#library-export').onclick=exportLibrary;$('#import-trigger').onclick=()=>$('#import-file').click();$('#import-file').onchange=async event=>{const file=event.target.files?.[0];if(!file)return;await runExclusive(async()=>{try{await Store.importData(file);await saveGames(Store.read().games);renderLibrary();renderGameList();notice('Backup importado')}catch(error){notice(error.message,true)}finally{event.target.value=''}},'Importando backup…')};
 $('#brilliant-filter').onclick=event=>{event.currentTarget.classList.toggle('active');renderLibrary(event.currentTarget.classList.contains('active'))};$('#clear-library').onclick=()=>{if(confirm('Limpar todas as partidas salvas neste dispositivo?')){Store.clear();renderLibrary();renderGameList()}};
 
-initPlay({onFinished:game=>{try{Store.save(game);renderLibrary()}catch(error){notice(error.message,true)}},onAnalyze:game=>{games=[game,...games.filter(item=>item.id!==game.id)];renderGameList();selectGame(game.id)}});
+initPlay({onFinished:game=>{saveGames([game]);renderLibrary()},onAnalyze:game=>{games=[game,...games.filter(item=>item.id!==game.id)];renderGameList();selectGame(game.id)}});
 renderBoard($('#board'),new Chess());renderGameList();
