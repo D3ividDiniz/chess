@@ -67,3 +67,30 @@ test('quick analyses and games use one request per hundred', async () => {
   assert.equal(calls[0].data.items[0].game.pgn, '1. e4 *');
   assert.equal(calls[0].data.items[0].data.whiteAccuracy, 85);
 });
+
+test('uses cached PGNs and downloads only missing games while fetching current analyses', async () => {
+  const cloud = await load();
+  const calls = [];
+  const rows = [
+    { source_game_id: 'game-1', played_at: '2026-01-01', analysis: { version: 8 } },
+    { source_game_id: 'game-2', played_at: '2025-01-01', analysis: null },
+  ];
+  const client = { from(table) {
+    let selected;
+    const query = {
+      select(fields) { selected = fields; return this; },
+      eq() { return this; }, order() { return this; },
+      async range(start, end) { calls.push({ table, selected, start, end }); return { data: rows, error: null }; },
+      async in(field, ids) { calls.push({ table, selected, field, ids }); return { data: [{ source_game_id: 'game-2', pgn: 'new pgn' }], error: null }; },
+    };
+    return query;
+  } };
+  cloud.connect(client, { id: 'user1' });
+  const page = await cloud.loadPage(0, new Map([['game-1', { pgn: 'cached pgn' }]]));
+  assert.equal(calls[0].selected, 'source_game_id,played_at,analysis');
+  assert.deepEqual(calls[1].ids, ['game-2']);
+  assert.equal(page.games[0].pgn, 'cached pgn');
+  assert.equal(page.games[0].analysis.version, 8);
+  assert.equal(page.games[1].pgn, 'new pgn');
+  assert.equal(page.count, 2);
+});

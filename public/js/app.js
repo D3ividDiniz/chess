@@ -2,6 +2,7 @@ import {Chess} from '/vendor/chess.js';
 import * as Store from './storage.js';
 import * as Cloud from './cloud.js';
 import * as Pending from './pending.js';
+import * as GameCache from './game-cache.js';
 import { recentArchives } from './sync.js';
 import { inferChessUsername } from './identity.js';
 import { resumeImport } from './history-import.js';
@@ -16,7 +17,7 @@ import {runExclusive, isBusy} from './busy.js';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 let games=Store.read().games.slice(),active=null,ply=0,flipped=false,gameFilter='all', archiveUser='';
 let hydrationOwner = null;
-let pageOffset = 0, cloudHasMore = false, pageLoading = false, visibleLimit = 500;
+let pageOffset = 0, cloudHasMore = false, pageLoading = false, visibleLimit = 500, librarySyncing = false;
 let freeMode=false, variation=[], variationCursor=0, selectedSquare=null, showBest=false, liveResult=null, liveRequest=0, analysisRunning=false;
 function currentChess(){ const start=active?.moves?.[0]?.before; const chess=start?new Chess(start):new Chess(); for(let i=0;i<ply;i++)chess.move(active.moves[i].san); for(let i=0;i<variationCursor;i++)chess.move(variation[i]); return chess; }
 function resetVariation(){ variation=[]; variationCursor=0; selectedSquare=null; liveResult=null; liveRequest++; }
@@ -310,9 +311,9 @@ function renderGameList() {
     const stats = document.createElement('small');
     stats.className = 'game-stats';
     const rating = side === 'w' ? game.whiteRating : side === 'b' ? game.blackRating : null;
-    const analysis = saved.get(game.id)?.analysis || game.analysis;
+    const analysis = Store.dirty()[game.id] ? (saved.get(game.id)?.analysis || game.analysis) : (game.analysis || saved.get(game.id)?.analysis);
     const accuracy = analysis?.version === ANALYSIS_VERSION ? (side === 'w' ? analysis.whiteAccuracy : side === 'b' ? analysis.blackAccuracy : null) : null;
-    const quick = saved.get(game.id)?.quickAnalysis || game.quickAnalysis;
+    const quick = game.quickAnalysis || saved.get(game.id)?.quickAnalysis;
     const estimate = side === 'w' ? quick?.whiteAccuracy : side === 'b' ? quick?.blackAccuracy : null;
     stats.textContent = [accuracy != null ? `${accuracy}%` : estimate != null ? `≈${estimate}%` : '', rating].filter(Boolean).join(' · ');
     if (accuracy != null) stats.setAttribute('aria-label', `Seu rating ${rating || 'indisponível'}, precisão ${accuracy}%`);
@@ -321,11 +322,11 @@ function renderGameList() {
     row.onclick = () => selectGame(game.id);
     host.append(row);
   }
-  if (visible.length > visibleLimit || cloudHasMore) {
+  if (visible.length > visibleLimit || cloudHasMore || librarySyncing) {
     const more = document.createElement('button');
     more.className = 'load-more-games';
-    more.textContent = pageLoading ? 'Carregando…' : 'Carregar mais partidas';
-    more.disabled = pageLoading;
+    more.textContent = pageLoading || (librarySyncing && visible.length <= visibleLimit) ? 'Carregando…' : 'Carregar mais partidas';
+    more.disabled = pageLoading || (librarySyncing && visible.length <= visibleLimit);
     more.onclick = loadMoreGames;
     host.append(more);
   }
@@ -343,7 +344,7 @@ async function loadMoreGames() {
   const owner = Store.owner();
   renderGameList();
   try {
-    if (cloudHasMore) {
+    if (cloudHasMore && !librarySyncing) {
       const page = await Cloud.loadPage(pageOffset);
       await attachQuick(page.games);
       if (Store.owner() !== owner) return;
@@ -360,7 +361,9 @@ async function loadMoreGames() {
   finally { pageLoading = false; if (Store.owner() === owner) renderGameList(); }
 }
 function selectGame(id) {
-  active = Store.get(id) || games.find(game => game.id === id);
+  const listed = games.find(game => game.id === id);
+  const stored = Store.get(id);
+  active = listed ? { ...(stored || {}), ...listed, analysis: Store.dirty()[id] ? (stored?.analysis || listed.analysis) : (listed.analysis || stored?.analysis), quickAnalysis: listed.quickAnalysis || stored?.quickAnalysis } : stored;
   ply = 0;
   flipped = gameSide(active) === 'b';
   freeMode = false;
@@ -539,6 +542,12 @@ async function syncRecentGames() {
 }
 $('#sync-games').onclick = syncRecentGames;
 
+function libraryStatus(message) {
+  const status = $('#library-status');
+  status.textContent = message;
+  status.hidden = !message;
+}
+
 document.addEventListener('dabliu:session', async event => {
   const { client, user } = event.detail;
   const owner = user?.id || null;
@@ -550,39 +559,97 @@ document.addEventListener('dabliu:session', async event => {
   active = null;
   resetVariation();
   switchView('analyze');
-  pageOffset = 0; cloudHasMore = false; visibleLimit = 500;
-  games = Store.read().games.slice().sort(compareGameDates).slice(0, 500);
+  pageOffset = 0; cloudHasMore = false; visibleLimit = 500; librarySyncing = false;
+  games = Store.read().games.slice().sort(compareGameDates);
   archiveUser = knownUsername() || inferChessUsername(games);
   $('#username').value = archiveUser;
+  libraryStatus(owner ? 'Abrindo partidas salvas no aparelho…' : '');
   renderGameList();
   if (!owner) return;
+  let localAvailable = true;
+  const cached = new Map();
   try {
-    const page = await Cloud.loadPage(0);
-    await attachQuick(page.games);
+    try {
+      const records = await GameCache.list(owner);
+      if (Store.owner() !== owner) return;
+      const local = new Map(games.map(game => [game.id, game]));
+      for (const record of records) {
+        try {
+          const game = pgnGame(record.pgn, record.id);
+          if (record.playedAt) game.playedAt = record.playedAt;
+          cached.set(record.id, record);
+          if (!local.has(game.id)) local.set(game.id, game);
+        } catch { /* A damaged cached PGN will be downloaded again. */ }
+      }
+      games = [...local.values()];
+      renderGameList();
+    } catch { localAvailable = false; }
     const queued = await Pending.list(owner);
     if (Store.owner() !== owner) return;
-    const byId = new Map(page.games.map(game => [game.id, game]));
-    for (const item of queued) { const remoteGame = byId.get(item.game.id); byId.set(item.game.id, remoteGame ? { ...item.game, ...remoteGame, quickAnalysis: item.game.quickAnalysis } : item.game); }
-    Store.merge([...byId.values()]);
     const pending = Store.dirty();
     const unsent = Store.read().games.filter(game => pending[game.id]);
     await Cloud.save(unsent);
     if (Store.owner() !== owner) return;
     Store.clearDirty(pending);
-    pageOffset = page.count;
-    cloudHasMore = page.count === 500;
-    const savedGames = new Map(Store.read().games.map(game => [game.id, game]));
-    games = [...byId.values()].map(game => savedGames.get(game.id) || game);
+    const remote = new Map();
+    librarySyncing = true; cloudHasMore = true;
+    let checked = 0;
+    for (;;) {
+      libraryStatus(`Sincronizando com a conta · ${checked} partidas verificadas…`);
+      const page = await Cloud.loadPage(checked, localAvailable ? cached : null);
+      await attachQuick(page.games);
+      if (Store.owner() !== owner) return;
+      if (localAvailable) {
+        try {
+          await GameCache.put(owner, page.games);
+          for (const game of page.games) cached.set(game.id, { pgn: game.pgn });
+        } catch { localAvailable = false; }
+      }
+      if (Store.owner() !== owner) return;
+      for (const game of page.games) remote.set(game.id, game);
+      checked += page.count;
+      pageOffset = checked;
+      cloudHasMore = page.count === 500;
+      const shown = new Map(games.map(game => [game.id, game]));
+      for (const game of page.games) {
+        const current = shown.get(game.id);
+        // Local analyses that have not reached the server must not be discarded.
+        shown.set(game.id, Store.dirty()[game.id] && current ? { ...game, ...current } : game);
+      }
+      for (const item of queued) shown.set(item.game.id, { ...shown.get(item.game.id), ...item.game });
+      games = [...shown.values()];
+      renderGameList();
+      if (!cloudHasMore) break;
+    }
+    // Flush edits made while the background sync was in progress.
+    const changed = new Map();
+    while (Store.owner() === owner) {
+      const latestDirty = Store.dirty();
+      const latestLocal = Store.read().games.filter(game => latestDirty[game.id]);
+      if (!latestLocal.length) break;
+      await Cloud.save(latestLocal);
+      if (Store.owner() !== owner) return;
+      Store.clearDirty(latestDirty);
+      for (const game of latestLocal) changed.set(game.id, game);
+    }
+    const remaining = new Map(remote);
+    for (const game of changed.values()) remaining.set(game.id, { ...remaining.get(game.id), ...game });
+    for (const item of queued) remaining.set(item.game.id, { ...remaining.get(item.game.id), ...item.game });
+    for (const game of unsent) remaining.set(game.id, { ...remaining.get(game.id), ...game });
+    games = [...remaining.values()];
+    libraryStatus(localAvailable ? `${games.length} partidas sincronizadas · análises atualizadas` : `${games.length} partidas sincronizadas · cache local indisponível`);
     const username = await Cloud.lastUsername();
     if (Store.owner() !== owner) return;
     archiveUser = username || knownUsername() || inferChessUsername(games);
     $('#username').value = archiveUser;
-    renderGameList();
     if (queued.length && navigator.onLine) flushPending(owner).catch(() => {});
   } catch (error) {
-    if (Store.owner() === owner) notice(error.message, true);
+    if (Store.owner() === owner) libraryStatus(`Não foi possível concluir a sincronização. ${error.message} As partidas disponíveis neste aparelho continuam acessíveis.`);
   } finally {
-    if (Store.owner() === owner) { hydrationOwner = null; $('#sync-games').disabled = false; }
+    if (Store.owner() === owner) {
+      librarySyncing = false; hydrationOwner = null; $('#sync-games').disabled = false;
+      renderGameList();
+    }
   }
 });
 
@@ -705,8 +772,8 @@ $('#history-analyze').onclick = async () => {
   const limit = $('#history-analysis-count').value === 'all' ? Infinity : Number($('#history-analysis-count').value);
   const from = $('#history-from').value, to = $('#history-to').value;
   if (from && to && from > to) { batchRunning = false; $('#history-pause').hidden = true; return notice('A data inicial deve vir antes da final.', true); }
-  let available = Store.read().games;
-  if (Cloud.signedIn() && cloudHasMore) {
+  let available = [...new Map([...Store.read().games, ...games].map(game => [game.id, game])).values()];
+  if (Cloud.signedIn() && (cloudHasMore || librarySyncing)) {
     try {
       batchStatus('Carregando partidas para análise…');
       const all = await Cloud.load();
