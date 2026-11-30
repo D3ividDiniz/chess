@@ -116,3 +116,5 @@ body[data-theme="green"] { --square-light: #e8edce; --square-dark: #72935d; }
 .game-stats { color: var(--text) !important; font-weight: 700; }
 @media (max-width: 360px) { .game-details { display: none; } }
 @media (prefers-reduced-motion: reduce) { .piece { animation: none !important; } }
+
+.backup-tools { display: flex; gap: 6px; }

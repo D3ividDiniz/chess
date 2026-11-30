@@ -495,6 +495,22 @@ document.addEventListener('dabliu:session', async event => {
 
 $('#chess-form').onsubmit = event => { event.preventDefault(); loadArchive($('#archive-tools').hidden); };
 $('#archives').onclick = () => loadArchive(true);
+$('#library-export').onclick = () => Store.exportData();
+$('#import-trigger').onclick = () => $('#import-file').click();
+$('#import-file').onchange = async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  await runExclusive(async () => {
+    try {
+      await Store.importData(file);
+      await saveGames(Store.read().games);
+      games = Store.read().games.slice();
+      renderGameList();
+      notice('Backup importado');
+    } catch (error) { notice(error.message, true); }
+    finally { event.target.value = ''; }
+  }, 'Importando backup…');
+};
 $('#pgn-form').onsubmit=event=>{event.preventDefault();try{const game=pgnGame($('#pgn-input').value,`local-${crypto.randomUUID()}`);games.unshift(game);saveGames([game]);renderGameList();selectGame(game.id)}catch(error){notice(error.message,true)}};
 $('#analyze-button').onclick=runAnalysis;
 function setPly(next){if(variationCursor&&next<ply){variationCursor--;liveResult=null;renderGame();if(variationCursor)evaluateVariation();return}if(variation.length&&next>ply&&variationCursor<variation.length){variationCursor++;liveResult=null;renderGame();evaluateVariation();return}resetVariation();ply=Math.max(0,Math.min(active?.moves.length||0,next));reviewSound(active?.moves?.[ply-1]);renderGame()}

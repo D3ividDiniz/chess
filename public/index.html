@@ -38,7 +38,7 @@
             <button class="fetch-button" data-async type="submit">Buscar</button>
             <button id="search-options" type="button" aria-label="Opções de importação" aria-expanded="false">⋯</button>
           </div>
-          <div class="month-field" id="archive-tools" hidden><input id="month" type="month" aria-label="Mês das partidas"><button type="button" data-async class="text-button" id="archives">Último mês com partidas</button></div>
+          <div id="archive-tools" hidden><div class="month-field"><input id="month" type="month" aria-label="Mês das partidas"><button type="button" data-async class="text-button" id="archives">Último mês com partidas</button></div><div class="backup-tools"><button id="import-trigger" type="button" class="text-button">Importar backup</button><button id="library-export" type="button" class="text-button">Exportar backup</button><input id="import-file" type="file" accept="application/json,.json" hidden></div></div>
         </form>
         <details class="pgn-import"><summary>Importar PGN</summary>
           <form id="pgn-form" class="pgn-form"><textarea id="pgn-input" aria-label="PGN da partida" placeholder="Cole o PGN da partida"></textarea><button class="fetch-button" data-async type="submit">Abrir partida</button></form>
