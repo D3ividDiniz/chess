@@ -286,7 +286,7 @@ function renderGameList() {
   if (!visible.length) {
     const state = document.createElement('div');
     state.className = 'empty-list';
-    state.textContent = games.length ? 'Nenhuma partida neste filtro.' : 'Busque suas partidas ou importe um PGN.';
+    state.textContent = games.length ? 'Nenhuma partida neste filtro.' : 'Configure seu usuário do Chess.com e sincronize suas partidas.';
     host.append(state);
   }
   for (const game of visible.slice(0, visibleLimit)) {
@@ -447,59 +447,36 @@ async function runAnalysis() {
 }
 
 $('#back-to-hub').onclick = () => switchView('analyze');
-$('#search-options').onclick = event => {
-  const tools = $('#archive-tools');
-  tools.hidden = !tools.hidden;
-  event.currentTarget.setAttribute('aria-expanded', String(!tools.hidden));
-};
-const currentDate = new Date();
-$('#month').value = `${currentDate.getFullYear()}-${String(currentDate.getMonth()+1).padStart(2,'0')}`;
-
-async function loadArchive(latest) {
-  const username = $('#username').value.trim().toLowerCase();
-  if (!username) return notice('Digite seu usuário primeiro.', true);
-  const base = `/api/chess/${encodeURIComponent(username)}/games`;
-  await runExclusive(async () => {
-    try {
-      const monthInput = $('#month');
-      if (latest) {
-        const archives = await fetchGames(`${base}/archives`);
-        const month = archives.archives?.at(-1)?.match(/(\d{4})\/(\d{2})$/);
-        if (!month) return notice('Nenhum mês com partidas.', true);
-        monthInput.value = `${month[1]}-${month[2]}`;
-      }
-      const [year, month] = monthInput.value.split('-');
-      if (!year || !month) return notice('Escolha o mês das partidas.', true);
-      const data = await fetchGames(`${base}/${year}/${month}`);
-      games = (data.games || []).slice().reverse().flatMap((game, index) => {
-        if (game.rules && game.rules !== 'chess') return [];
-        try {
-          const parsed = pgnGame(game.pgn, game.url || `${username}-${year}-${month}-${index}`);
-          if (Number.isFinite(game.end_time)) parsed.playedAt = new Date(game.end_time * 1000).toISOString();
-          return [parsed];
-        }
-        catch { return []; }
-      });
-      await saveGames(games);
-      games = Store.read().games.slice().sort((a, b) => (b.playedAt || b.date || '').localeCompare(a.playedAt || a.date || ''));
-      archiveUser = username;
-      rememberUsername(username);
-      if (Cloud.signedIn()) await Cloud.advance(username, null);
-      gameFilter = 'all';
-      $('#filter-select').textContent = 'Todas';
-      $('#archive-tools').hidden = true;
-      $('#search-options').setAttribute('aria-expanded', 'false');
-      renderGameList();
-      $('#games-list').scrollTop = 0;
-      if (!games.length) notice('Nenhuma partida de xadrez padrão neste mês.');
-    } catch (error) { notice(error.message, true); }
-  }, 'Buscando partidas…');
+function openSettings() {
+  $('#username').value = archiveUser || knownUsername();
+  switchView('settings');
 }
+$('#open-settings').onclick = openSettings;
+$('#settings-back').onclick = () => switchView('analyze');
+$('#settings-form').onsubmit = async event => {
+  event.preventDefault();
+  const username = $('#username').value.trim().toLowerCase();
+  if (!username) return;
+  const owner = Store.owner();
+  if (owner && hydrationOwner === owner) return notice('Aguarde a sincronização da conta terminar.', true);
+  $('#settings-save').disabled = true;
+  try {
+    if (Cloud.signedIn()) await Cloud.advance(username, null);
+    if (Store.owner() !== owner) throw new Error('A conta mudou. Tente novamente.');
+    archiveUser = username;
+    rememberUsername(username);
+    $('#username').value = username;
+    renderGameList();
+    switchView('analyze');
+    notice('Usuário salvo.');
+  } catch (error) { notice(error.message, true); }
+  finally { $('#settings-save').disabled = false; }
+};
 
 async function syncRecentGames() {
   if (!Cloud.signedIn()) return notice('Entre na conta para sincronizar suas partidas.', true);
-  const username = $('#username').value.trim().toLowerCase();
-  if (!username) return notice('Digite seu usuário do Chess.com.', true);
+  const username = archiveUser || knownUsername();
+  if (!username) { openSettings(); return notice('Informe seu usuário do Chess.com nas configurações.', true); }
   const owner = Store.owner();
   await runExclusive(async () => {
     try {
@@ -637,7 +614,7 @@ document.addEventListener('dabliu:session', async event => {
     for (const item of queued) remaining.set(item.game.id, { ...remaining.get(item.game.id), ...item.game });
     for (const game of unsent) remaining.set(game.id, { ...remaining.get(game.id), ...game });
     games = [...remaining.values()];
-    libraryStatus(localAvailable ? `${games.length} partidas sincronizadas · análises atualizadas` : `${games.length} partidas sincronizadas · cache local indisponível`);
+    libraryStatus(localAvailable ? '' : `${games.length} partidas sincronizadas · cache local indisponível`);
     const username = await Cloud.lastUsername();
     if (Store.owner() !== owner) return;
     archiveUser = username || knownUsername() || inferChessUsername(games);
@@ -678,7 +655,7 @@ async function flushPending(user) {
 function renderQuickCandidates() {
   const host = $('#history-candidates');
   host.replaceChildren();
-  const player = $('#history-username').value.trim().toLowerCase();
+  const player = archiveUser || knownUsername();
   for (const game of Store.read().games) {
     const candidates = (game.quickAnalysis?.candidates || []).filter(item =>
       !player || (item.color === 'w' ? game.white : game.black).toLowerCase() === player);
@@ -692,7 +669,6 @@ function renderQuickCandidates() {
 }
 
 $('#open-history').onclick = () => {
-  $('#history-username').value = archiveUser || $('#username').value;
   renderQuickCandidates();
   switchView('history');
 };
@@ -703,8 +679,8 @@ $('#history-import').onclick = async () => {
   const user = Store.owner();
   if (!user || !Cloud.signedIn()) return notice('Entre na conta para importar o histórico.', true);
   if (batchRunning) return;
-  const username = $('#history-username').value.trim().toLowerCase();
-  if (!username) return notice('Digite seu usuário do Chess.com.', true);
+  const username = archiveUser || knownUsername();
+  if (!username) { openSettings(); return notice('Informe seu usuário do Chess.com nas configurações.', true); }
   const from = $('#history-from').value, to = $('#history-to').value;
   if (from && to && from > to) return notice('A data inicial deve vir antes da final.', true);
   batchRunning = true; batchPause = false;
@@ -797,7 +773,7 @@ $('#history-analyze').onclick = async () => {
       batchStatus(`Analisando ${done + 1} de ${selected.length} · ${Math.round(done / selected.length * 100)}%`, done, selected.length);
       const result = await analyze(game, 8, () => {}, { quick: true });
       if (Store.owner() !== user) throw new Error('A conta mudou durante a análise.');
-      const player = $('#history-username').value.trim().toLowerCase();
+      const player = archiveUser || knownUsername();
       const side = player && game.white.toLowerCase() === player ? 'w' : player && game.black.toLowerCase() === player ? 'b' : null;
       const quickAnalysis = {
         version: 1, depth: 8, analyzedAt: new Date().toISOString(),
@@ -828,25 +804,6 @@ window.addEventListener('online', () => {
   if (user) flushPending(user).catch(() => {});
 });
 
-$('#chess-form').onsubmit = event => { event.preventDefault(); loadArchive($('#archive-tools').hidden); };
-$('#archives').onclick = () => loadArchive(true);
-$('#library-export').onclick = () => Store.exportData();
-$('#import-trigger').onclick = () => $('#import-file').click();
-$('#import-file').onchange = async event => {
-  const file = event.target.files?.[0];
-  if (!file) return;
-  await runExclusive(async () => {
-    try {
-      await Store.importData(file);
-      await saveGames(Store.read().games);
-      games = Store.read().games.slice();
-      renderGameList();
-      notice('Backup importado');
-    } catch (error) { notice(error.message, true); }
-    finally { event.target.value = ''; }
-  }, 'Importando backup…');
-};
-$('#pgn-form').onsubmit=event=>{event.preventDefault();try{const game=pgnGame($('#pgn-input').value,`local-${crypto.randomUUID()}`);games.unshift(game);saveGames([game]);renderGameList();selectGame(game.id)}catch(error){notice(error.message,true)}};
 $('#analyze-button').onclick=runAnalysis;
 function setPly(next){if(variationCursor&&next<ply){variationCursor--;liveResult=null;renderGame();if(variationCursor)evaluateVariation();return}if(variation.length&&next>ply&&variationCursor<variation.length){variationCursor++;liveResult=null;renderGame();evaluateVariation();return}resetVariation();ply=Math.max(0,Math.min(active?.moves.length||0,next));reviewSound(active?.moves?.[ply-1]);renderGame()}
 $('#first-move').onclick=()=>{$('#review-menu').close();resetVariation();setPly(0)};$('#prev-move').onclick=()=>setPly(ply-1);$('#next-move').onclick=()=>setPly(ply+1);$('#last-move').onclick=()=>{$('#review-menu').close();resetVariation();setPly(active?.moves.length||0)};$('#flip-board').onclick=()=>{flipped=!flipped;$('#review-menu').close();renderGame()};$('#moves').onclick=event=>{const button=event.target.closest('[data-ply]');if(button){resetVariation();setPly(+button.dataset.ply)}};

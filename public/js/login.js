@@ -3,6 +3,7 @@ const loginButton = document.querySelector('#login-google');
 const guestButton = document.querySelector('#login-guest');
 const accountButton = document.querySelector('#account-button');
 const loginError = document.querySelector('#login-error');
+const accountError = document.querySelector('#account-error');
 const guestKey = 'dabliu-chess-guest';
 
 const client = window.supabase?.createClient(
@@ -65,6 +66,8 @@ loginButton.addEventListener('click', async () => {
 });
 
 accountButton.addEventListener('click', async () => {
+  accountError.hidden = true;
+  accountError.textContent = '';
   if (accountButton.dataset.signedIn !== 'true') {
     setGuestSession(false);
     showError('');
@@ -78,8 +81,8 @@ accountButton.addEventListener('click', async () => {
     setGuestSession(false);
     renderSession(null);
   } catch {
-    setLoginVisibility(true);
-    showError('Não foi possível sair da conta. Tente novamente.');
+    accountError.textContent = 'Não foi possível sair da conta. Tente novamente.';
+    accountError.hidden = false;
   } finally {
     accountButton.disabled = false;
   }

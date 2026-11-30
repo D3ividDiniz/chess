@@ -32,29 +32,33 @@
 
   <main class="app-shell">
     <section class="view active" id="view-analyze">
-      <div class="hub-tools">
-        <form id="chess-form" class="fetch-form">
-          <div class="search-line">
-            <label class="username-field"><input id="username" aria-label="Usuário do Chess.com" placeholder="Usuário do Chess.com" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
-            <button class="fetch-button" data-async type="submit">Buscar</button>
-            <button id="search-options" type="button" aria-label="Opções de importação" aria-expanded="false">⋯</button>
-          </div>
-          <div id="archive-tools" hidden><div class="month-field"><input id="month" type="month" aria-label="Mês das partidas"><button type="button" data-async class="text-button" id="archives">Último mês com partidas</button></div><div class="backup-tools"><button id="import-trigger" type="button" class="text-button">Importar backup</button><button id="library-export" type="button" class="text-button">Exportar backup</button><input id="import-file" type="file" accept="application/json,.json" hidden></div></div>
-        </form>
-        <details class="pgn-import"><summary>Importar PGN</summary>
-          <form id="pgn-form" class="pgn-form"><textarea id="pgn-input" aria-label="PGN da partida" placeholder="Cole o PGN da partida"></textarea><button class="fetch-button" data-async type="submit">Abrir partida</button></form>
-        </details>
-        <div class="account-actions"><button id="sync-games" class="account-button" type="button">↻ Sincronizar</button><button id="open-history" class="account-button" type="button">Histórico</button><button id="account-button" class="account-button" type="button">Entrar na conta</button></div>
-      </div>
+      <nav class="hub-tools hub-actions" aria-label="Ações das partidas">
+        <button id="open-settings" class="hub-action" type="button"><span aria-hidden="true">⚙</span><span>Configurações</span></button>
+        <button id="sync-games" class="hub-action" type="button"><span aria-hidden="true">↻</span><span>Sincronizar</span></button>
+        <button id="open-history" class="hub-action history-action" type="button"><span aria-hidden="true">▤</span><span>Histórico</span></button>
+      </nav>
       <div id="library-status" role="status" aria-live="polite" hidden></div>
       <div class="list-heading" id="list-heading" hidden><span id="game-count"></span><button id="filter-select" type="button">Todas</button></div>
-      <div id="games-list" class="games-list"><div class="empty-list">Busque partidas ou cole um PGN.</div></div>
+      <div id="games-list" class="games-list"><div class="empty-list">Configure seu usuário do Chess.com para começar.</div></div>
+    </section>
+
+    <section class="view settings-view" id="view-settings">
+      <div class="history-heading"><button id="settings-back" type="button" class="back-button" aria-label="Voltar às partidas">‹</button><h1>Configurações</h1></div>
+      <div class="settings-content">
+        <form id="settings-form">
+          <label for="username">Usuário do Chess.com</label>
+          <p>Usamos esse usuário para buscar suas partidas.</p>
+          <input id="username" placeholder="Seu usuário" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+          <button id="settings-save" class="primary-button" type="submit">Salvar</button>
+        </form>
+        <button id="account-button" class="account-button" type="button">Entrar na conta</button>
+        <p id="account-error" role="alert" hidden></p>
+      </div>
     </section>
 
     <section class="view history-view" id="view-history">
       <div class="history-heading"><button id="history-back" type="button" class="back-button" aria-label="Voltar">‹</button><h1>Histórico</h1></div>
       <div class="history-content">
-        <label>Usuário do Chess.com<input id="history-username" autocomplete="off" autocapitalize="none" placeholder="Seu usuário"></label>
         <label>Importar<select id="history-import-count"><option value="100">Últimas 100 partidas</option><option value="1000">Últimas 1.000 partidas</option><option value="all">Todo o histórico</option></select></label>
         <div class="history-dates"><label>De<input id="history-from" type="date"></label><label>Até<input id="history-to" type="date"></label></div>
         <button id="history-import" type="button" class="primary-button">Importar partidas</button>
