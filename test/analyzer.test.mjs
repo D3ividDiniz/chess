@@ -96,3 +96,8 @@ test('quick review returns accuracy and candidate classifications at its request
   assert.ok(Number.isFinite(result.analysis.blackAccuracy));
   assert.ok(calls.every(call => call.depth === 8));
 });
+
+test('a game without moves is distinguishable from malformed PGN', () => {
+  assert.throws(() => pgnGame('[Event "Aborted"]\n\n*', 'aborted'), error => error.code === 'PGN_EMPTY');
+  assert.throws(() => pgnGame('1. e4 e9', 'invalid'), error => error.code !== 'PGN_EMPTY');
+});

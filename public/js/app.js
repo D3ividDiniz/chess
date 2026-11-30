@@ -604,7 +604,7 @@ $('#history-import').onclick = async () => {
   if (from && to && from > to) return notice('A data inicial deve vir antes da final.', true);
   batchRunning = true; batchPause = false;
   $('#history-pause').hidden = false;
-  let imported = 0;
+  let imported = 0, skipped = 0;
   const selection = $('#history-import-count').value;
   const limit = selection === 'all' ? Infinity : Number(selection);
   const checkpointKey = `dabliu-import:${user}:${username}:${selection}:${from}:${to}`;
@@ -617,6 +617,7 @@ $('#history-import').onclick = async () => {
       .filter(month => (!from || month >= from.slice(0, 7).replace('-', '/')) && (!to || month <= to.slice(0, 7).replace('-', '/'))).reverse();
     const resumed = resumeImport(months, checkpoint);
     imported = resumed.imported;
+    if (resumed.startIndex > 0 && Number.isSafeInteger(checkpoint?.skipped) && checkpoint.skipped >= 0) skipped = checkpoint.skipped;
     const startIndex = resumed.startIndex;
     for (const [index, month] of months.entries()) {
       if (index < startIndex) continue;
@@ -629,12 +630,19 @@ $('#history-import').onclick = async () => {
         if ((item.rules && item.rules !== 'chess') || !item.url || !Number.isFinite(item.end_time)) continue;
         const date = new Date(item.end_time * 1000).toISOString();
         if ((from && date.slice(0, 10) < from) || (to && date.slice(0, 10) > to)) continue;
-        const game = pgnGame(item.pgn, item.url); game.playedAt = date; selected.push(game);
+        try {
+          const game = pgnGame(item.pgn, item.url);
+          game.playedAt = date;
+          selected.push(game);
+        } catch (error) {
+          if (error.code !== 'PGN_EMPTY') throw error;
+          skipped++;
+        }
       }
       await Cloud.save(selected);
       if (Store.owner() !== user) throw new Error('A conta mudou durante a importação.');
       Store.merge(selected); imported += selected.length;
-      try { localStorage.setItem(checkpointKey, JSON.stringify({ lastMonth: month, imported })); } catch {}
+      try { localStorage.setItem(checkpointKey, JSON.stringify({ lastMonth: month, imported, skipped })); } catch {}
       games = Store.read().games.slice();
       archiveUser = username;
       renderGameList();
@@ -645,8 +653,8 @@ $('#history-import').onclick = async () => {
     games = Store.read().games.slice().sort((a,b) => (b.playedAt || b.date || '').localeCompare(a.playedAt || a.date || ''));
     renderGameList();
     if (!batchPause) { try { localStorage.removeItem(checkpointKey); } catch {} }
-    batchStatus(`${batchPause ? 'Importação pausada' : 'Importação concluída'} · ${imported} partidas.`);
-  } catch (error) { batchStatus(`${error.message} ${imported} partidas já foram salvas. Toque em Importar para continuar.`); }
+    batchStatus(`${batchPause ? 'Importação pausada' : 'Importação concluída'} · ${imported} partidas${skipped ? ` · ${skipped} sem lances ignoradas` : ''}.`);
+  } catch (error) { batchStatus(`${error.message} ${imported} partidas já foram salvas${skipped ? ` e ${skipped} sem lances ignoradas` : ''}. Toque em Importar para continuar.`); }
   finally { batchRunning = false; $('#history-pause').hidden = true; }
 };
 

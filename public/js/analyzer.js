@@ -17,7 +17,11 @@ export function pgnGame(pgn, id) {
   try { chess.loadPgn(cleanPgn(pgn), { strict: false }); }
   catch { throw new Error('Não consegui ler este PGN. Confira a partida e tente novamente.'); }
   const history = chess.history({ verbose: true });
-  if (!history.length) throw new Error('Esta partida não tem lances válidos para analisar.');
+  if (!history.length) {
+    const error = new Error('Esta partida não tem lances válidos para analisar.');
+    error.code = 'PGN_EMPTY';
+    throw error;
+  }
   const replay = new Chess(history[0].before);
   const moves = history.map(move => {
     const before = replay.fen();
