@@ -131,7 +131,7 @@ async function verifiedSacrifice(move, depth, beforeWin, afterWin, loss) {
   return null;
 }
 
-export async function analyze(game, depth, onProgress = () => {}) {
+export async function analyze(game, depth, onProgress = () => {}, { quick = false } = {}) {
   const losses = { w: [], b: [] }, evals = [], mates = [], bestMoves = [], tags = [];
   let worstMove = null;
   await configure({ skill: 20, elo: 2800, unlimited: true });
@@ -153,7 +153,9 @@ export async function analyze(game, depth, onProgress = () => {}) {
     const beforeWin = sideWin(before.whiteCp, move.color);
     const afterWin = sideWin(afterWhiteCp, move.color);
     const loss = Math.max(0, beforeWin - afterWin);
-    const sacrificeReply = await verifiedSacrifice(move, depth, beforeWin, afterWin, loss);
+    const sacrificeReply = quick
+      ? (loss <= 2.5 && beforeWin < 92 && afterWin >= 50 && sacrificeReplies(move).length ? 'possível sacrifício' : null)
+      : await verifiedSacrifice(move, depth, beforeWin, afterWin, loss);
     const preservesWinningMate = afterSearch.info?.kind === 'mate' && afterSearch.info.value <= 0;
     const forcedMateMiss = before.mateWinner === move.color && !preservesWinningMate;
     const category = classify({

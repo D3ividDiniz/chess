@@ -110,3 +110,34 @@ export async function lastUsername() {
   checkSession(user, ticket);
   return data?.username || '';
 }
+
+export async function saveQuick(games) {
+  if (!signedIn() || !games.length) return;
+  const user = currentUser, ticket = generation;
+  return enqueueMutation(async () => {
+    for (let offset = 0; offset < games.length; offset += 100) {
+      checkSession(user, ticket);
+      const batch = games.slice(offset, offset + 100);
+      const { error } = await client.rpc('save_chess_quick_analyses', {
+        items: batch.map(game => ({ source: source(game), source_game_id: game.id, data: game.quickAnalysis, game: row(game) })),
+        expected_user: user,
+      });
+      if (error) throw new Error('Não foi possível enviar as análises rápidas.');
+    }
+    checkSession(user, ticket);
+  });
+}
+
+export async function loadQuick() {
+  if (!signedIn()) return [];
+  const user = currentUser, ticket = generation;
+  const all = [];
+  for (let offset = 0; ; offset += 500) {
+    const { data, error } = await client.from('chess_quick_analyses').select('source_game_id,data')
+      .eq('user_id', user).order('source').order('source_game_id').range(offset, offset + 499);
+    if (error) throw new Error('Não foi possível carregar as análises rápidas.');
+    checkSession(user, ticket);
+    all.push(...data);
+    if (data.length < 500) return all;
+  }
+}

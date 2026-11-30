@@ -109,3 +109,43 @@ begin
 end; $$;
 revoke all on function public.advance_chess_sync_for_user(text, timestamptz, uuid) from public, anon;
 grant execute on function public.advance_chess_sync_for_user(text, timestamptz, uuid) to authenticated;
+
+-- 20261130180618 chess_quick_analysis
+create table public.chess_quick_analyses (
+ user_id uuid not null references auth.users(id) on delete cascade,
+ source text not null, source_game_id text not null,
+ data jsonb not null, updated_at timestamptz not null default now(),
+ primary key(user_id,source,source_game_id),
+ foreign key(user_id,source,source_game_id) references public.chess_games(user_id,source,source_game_id) on delete cascade
+);
+alter table public.chess_quick_analyses enable row level security;
+revoke all on public.chess_quick_analyses from anon, authenticated;
+grant select,insert,update on public.chess_quick_analyses to authenticated;
+create policy quick_owner_select on public.chess_quick_analyses for select to authenticated using ((select auth.uid())=user_id);
+create policy quick_owner_insert on public.chess_quick_analyses for insert to authenticated with check ((select auth.uid())=user_id);
+create policy quick_owner_update on public.chess_quick_analyses for update to authenticated using ((select auth.uid())=user_id) with check ((select auth.uid())=user_id);
+create function public.save_chess_quick_analyses(items jsonb, expected_user uuid)
+returns void language plpgsql security invoker set search_path='' as $$
+begin
+ if (select auth.uid()) is distinct from expected_user or expected_user is null then raise exception 'Account changed'; end if;
+ if jsonb_typeof(items)<>'array' or jsonb_array_length(items)>100 then raise exception 'Invalid batch'; end if;
+ insert into public.chess_quick_analyses as old(user_id,source,source_game_id,data)
+ select expected_user,r.source,r.source_game_id,r.data from jsonb_to_recordset(items) as r(source text,source_game_id text,data jsonb)
+ on conflict(user_id,source,source_game_id) do update set data=excluded.data,updated_at=now()
+ where coalesce(excluded.data->>'analyzedAt','') >= coalesce(old.data->>'analyzedAt','');
+end $$;
+revoke all on function public.save_chess_quick_analyses(jsonb,uuid) from public,anon;
+grant execute on function public.save_chess_quick_analyses(jsonb,uuid) to authenticated;
+
+-- 20261130181042 chess_quick_single_request
+create or replace function public.save_chess_quick_analyses(items jsonb, expected_user uuid)
+returns void language plpgsql security invoker set search_path='' as $$
+begin
+ if (select auth.uid()) is distinct from expected_user or expected_user is null then raise exception 'Account changed'; end if;
+ if jsonb_typeof(items)<>'array' or jsonb_array_length(items)>100 then raise exception 'Invalid batch'; end if;
+ perform public.save_chess_games(coalesce((select jsonb_agg(item->'game') from jsonb_array_elements(items) as item),'[]'::jsonb));
+ insert into public.chess_quick_analyses as old(user_id,source,source_game_id,data)
+ select expected_user,r.source,r.source_game_id,r.data from jsonb_to_recordset(items) as r(source text,source_game_id text,data jsonb)
+ on conflict(user_id,source,source_game_id) do update set data=excluded.data,updated_at=now()
+ where coalesce(excluded.data->>'analyzedAt','') >= coalesce(old.data->>'analyzedAt','');
+end $$;

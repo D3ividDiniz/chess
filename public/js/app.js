@@ -1,6 +1,7 @@
 import {Chess} from '/vendor/chess.js';
 import * as Store from './storage.js';
 import * as Cloud from './cloud.js';
+import * as Pending from './pending.js';
 import { recentArchives } from './sync.js';
 import { inferChessUsername } from './identity.js';
 import {pgnGame,analyze,ANALYSIS_VERSION} from './analyzer.js';
@@ -308,7 +309,9 @@ function renderGameList() {
     const rating = side === 'w' ? game.whiteRating : side === 'b' ? game.blackRating : null;
     const analysis = saved.get(game.id)?.analysis || game.analysis;
     const accuracy = analysis?.version === ANALYSIS_VERSION ? (side === 'w' ? analysis.whiteAccuracy : side === 'b' ? analysis.blackAccuracy : null) : null;
-    stats.textContent = [accuracy != null ? `${accuracy}%` : '', rating].filter(Boolean).join(' · ');
+    const quick = saved.get(game.id)?.quickAnalysis || game.quickAnalysis;
+    const estimate = side === 'w' ? quick?.whiteAccuracy : side === 'b' ? quick?.blackAccuracy : null;
+    stats.textContent = [accuracy != null ? `${accuracy}%` : estimate != null ? `≈${estimate}%` : '', rating].filter(Boolean).join(' · ');
     if (accuracy != null) stats.setAttribute('aria-label', `Seu rating ${rating || 'indisponível'}, precisão ${accuracy}%`);
     meta.className = 'game-details';
     row.append(result, name, stats, meta);
@@ -485,7 +488,13 @@ document.addEventListener('dabliu:session', async event => {
   try {
     const remote = await Cloud.load();
     if (Store.owner() !== owner) return;
-    Store.reconcile(remote);
+    const quick = await Cloud.loadQuick();
+    const queued = await Pending.list(owner);
+    if (Store.owner() !== owner) return;
+    const byId = new Map(remote.map(game => [game.id, game]));
+    for (const item of quick) { const game = byId.get(item.source_game_id); if (game) game.quickAnalysis = item.data; }
+    for (const item of queued) { const remoteGame = byId.get(item.game.id); byId.set(item.game.id, remoteGame ? { ...item.game, ...remoteGame, quickAnalysis: item.game.quickAnalysis } : item.game); }
+    Store.reconcile([...byId.values()]);
     while (Store.owner() === owner) {
       const pending = Store.dirty();
       const unsent = Store.read().games.filter(game => pending[game.id]);
@@ -500,11 +509,153 @@ document.addEventListener('dabliu:session', async event => {
     archiveUser = username || knownUsername() || inferChessUsername(games);
     $('#username').value = archiveUser;
     renderGameList();
+    if (queued.length && navigator.onLine) flushPending(owner).catch(() => {});
   } catch (error) {
     if (Store.owner() === owner) notice(error.message, true);
   } finally {
     if (Store.owner() === owner) { hydrationOwner = null; $('#sync-games').disabled = false; }
   }
+});
+
+let batchRunning = false;
+let batchPause = false;
+const historyStatus = $('#history-status');
+const historyProgress = $('#history-progress');
+
+function batchStatus(message, done, total) {
+  historyStatus.textContent = message;
+  historyProgress.hidden = !total;
+  if (total) historyProgress.value = Math.round(done / total * 100);
+}
+
+async function flushPending(user) {
+  if (!user || Store.owner() !== user || !Cloud.signedIn()) return;
+  while (Store.owner() === user) {
+    const entries = (await Pending.list(user)).slice(0, 100);
+    if (!entries.length) return;
+    await Cloud.saveQuick(entries.map(entry => entry.game));
+    if (Store.owner() !== user) return;
+    await Pending.remove(entries);
+  }
+}
+
+function renderQuickCandidates() {
+  const host = $('#history-candidates');
+  host.replaceChildren();
+  const player = $('#history-username').value.trim().toLowerCase();
+  for (const game of Store.read().games) {
+    const candidates = (game.quickAnalysis?.candidates || []).filter(item =>
+      !player || (item.color === 'w' ? game.white : game.black).toLowerCase() === player);
+    if (!candidates.length) continue;
+    const button = document.createElement('button');
+    button.className = 'history-candidate';
+    button.textContent = `${game.white} × ${game.black} · ${candidates.length} possível(is) brilhante(s)`;
+    button.onclick = () => { batchPause = true; games = Store.read().games.slice(); selectGame(game.id); };
+    host.append(button);
+  }
+}
+
+$('#open-history').onclick = () => {
+  $('#history-username').value = archiveUser || $('#username').value;
+  renderQuickCandidates();
+  switchView('history');
+};
+$('#history-back').onclick = () => { batchPause = true; switchView('analyze'); };
+$('#history-pause').onclick = () => { batchPause = true; batchStatus('Pausando após a partida atual…'); };
+
+$('#history-import').onclick = async () => {
+  const user = Store.owner();
+  if (!user || !Cloud.signedIn()) return notice('Entre na conta para importar o histórico.', true);
+  if (batchRunning) return;
+  const username = $('#history-username').value.trim().toLowerCase();
+  if (!username) return notice('Digite seu usuário do Chess.com.', true);
+  const from = $('#history-from').value, to = $('#history-to').value;
+  if (from && to && from > to) return notice('A data inicial deve vir antes da final.', true);
+  batchRunning = true; batchPause = false;
+  $('#history-pause').hidden = false;
+  let imported = 0;
+  const limit = $('#history-import-count').value === 'all' ? Infinity : Number($('#history-import-count').value);
+  try {
+    const base = `/api/chess/${encodeURIComponent(username)}/games`;
+    const result = await fetchGames(`${base}/archives`);
+    const months = (result.archives || []).map(url => url.match(/(\d{4}\/\d{2})$/)?.[1]).filter(Boolean)
+      .filter(month => (!from || month >= from.slice(0, 7).replace('-', '/')) && (!to || month <= to.slice(0, 7).replace('-', '/'))).reverse();
+    for (const [index, month] of months.entries()) {
+      if (batchPause || imported >= limit || Store.owner() !== user) break;
+      batchStatus(`Importando mês ${index + 1} de ${months.length} · ${imported} partidas`, index, months.length);
+      const data = await fetchGames(`${base}/${month}`);
+      const selected = [];
+      for (const item of (data.games || []).slice().reverse()) {
+        if (selected.length + imported >= limit) break;
+        if ((item.rules && item.rules !== 'chess') || !item.url || !Number.isFinite(item.end_time)) continue;
+        const date = new Date(item.end_time * 1000).toISOString();
+        if ((from && date.slice(0, 10) < from) || (to && date.slice(0, 10) > to)) continue;
+        const game = pgnGame(item.pgn, item.url); game.playedAt = date; selected.push(game);
+      }
+      await Cloud.save(selected);
+      if (Store.owner() !== user) throw new Error('A conta mudou durante a importação.');
+      Store.merge(selected); imported += selected.length;
+    }
+    if (Store.owner() !== user) throw new Error('A conta mudou durante a importação.');
+    await Cloud.advance(username, null);
+    archiveUser = username; rememberUsername(username); $('#username').value = username;
+    games = Store.read().games.slice().sort((a,b) => (b.playedAt || b.date || '').localeCompare(a.playedAt || a.date || ''));
+    renderGameList();
+    batchStatus(`${batchPause ? 'Importação pausada' : 'Importação concluída'} · ${imported} partidas.`);
+  } catch (error) { batchStatus(error.message); }
+  finally { batchRunning = false; $('#history-pause').hidden = true; }
+};
+
+$('#history-analyze').onclick = async () => {
+  const user = Store.owner();
+  if (!user || !Cloud.signedIn()) return notice('Entre na conta para salvar as análises.', true);
+  if (batchRunning || analysisRunning) return notice('Aguarde a análise atual terminar.', true);
+  batchRunning = true; batchPause = false;
+  $('#history-pause').hidden = false;
+  const limit = $('#history-analysis-count').value === 'all' ? Infinity : Number($('#history-analysis-count').value);
+  const from = $('#history-from').value, to = $('#history-to').value;
+  if (from && to && from > to) { batchRunning = false; $('#history-pause').hidden = true; return notice('A data inicial deve vir antes da final.', true); }
+  const selected = Store.read().games.filter(game => {
+    const date = (game.playedAt || game.date || '').slice(0, 10).replaceAll('.', '-');
+    return !game.quickAnalysis && game.analysis?.version !== ANALYSIS_VERSION && (!from || date >= from) && (!to || date <= to);
+  }).sort((a,b) => (b.playedAt || b.date || '').localeCompare(a.playedAt || a.date || '')).slice(0, limit);
+  let done = 0, unsent = 0;
+  const started = Date.now();
+  try {
+    for (const game of selected) {
+      if (batchPause || Store.owner() !== user) break;
+      batchStatus(`Analisando ${done + 1} de ${selected.length} · ${Math.round(done / selected.length * 100)}%`, done, selected.length);
+      const result = await analyze(game, 8, () => {}, { quick: true });
+      if (Store.owner() !== user) throw new Error('A conta mudou durante a análise.');
+      const player = $('#history-username').value.trim().toLowerCase();
+      const side = player && game.white.toLowerCase() === player ? 'w' : player && game.black.toLowerCase() === player ? 'b' : null;
+      const quickAnalysis = {
+        version: 1, depth: 8, analyzedAt: new Date().toISOString(),
+        whiteAccuracy: result.analysis.whiteAccuracy, blackAccuracy: result.analysis.blackAccuracy,
+        candidates: result.analysis.tags.flatMap((tag, i) => tag.category === 'Brilhante' && (!side || game.moves[i].color === side) ? [{ ply: i + 1, san: game.moves[i].san, color: game.moves[i].color }] : []),
+        username: player || null,
+      };
+      const completed = { ...game, quickAnalysis };
+      await Pending.put(user, completed);
+      Store.merge([completed]); done++; unsent++;
+      const remaining = Math.round((Date.now() - started) / done * (selected.length - done) / 60000);
+      batchStatus(`Analisadas ${done} de ${selected.length} · ${Math.round(done / selected.length * 100)}% · aproximadamente ${remaining} min restantes`, done, selected.length);
+      if (unsent >= 100 && navigator.onLine) {
+        try { await flushPending(user); unsent = 0; } catch { /* Saved locally; retry after the batch. */ }
+      }
+    }
+    try { await flushPending(user); }
+    catch { batchStatus(`${done} partidas analisadas. Resultados guardados no aparelho, aguardando conexão.`); return; }
+    games = Store.read().games.slice(); renderGameList(); renderQuickCandidates();
+    const candidates = selected.slice(0, done).reduce((count, game) => count + (Store.get(game.id)?.quickAnalysis?.candidates?.length || 0), 0);
+    batchStatus(`${batchPause ? 'Análise pausada' : 'Análise concluída'} · ${done} partidas · ${candidates} possíveis brilhantes. Confirme-os na análise detalhada.`);
+  } catch (error) { batchStatus(error.message); }
+  finally { batchRunning = false; $('#history-pause').hidden = true; }
+};
+
+window.addEventListener('online', () => {
+  const user = Store.owner();
+  if (user) flushPending(user).catch(() => {});
 });
 
 $('#chess-form').onsubmit = event => { event.preventDefault(); loadArchive($('#archive-tools').hidden); };

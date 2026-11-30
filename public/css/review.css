@@ -118,3 +118,15 @@ body[data-theme="green"] { --square-light: #e8edce; --square-dark: #72935d; }
 @media (prefers-reduced-motion: reduce) { .piece { animation: none !important; } }
 
 .backup-tools { display: flex; gap: 6px; }
+
+.history-heading { display:flex; align-items:center; gap:4px; padding:0 8px; }
+.history-heading h1 { font-size:20px; }
+.history-content { overflow:auto; padding:8px 16px 32px; display:flex; flex-direction:column; gap:14px; }
+.history-content label { display:flex; flex-direction:column; gap:6px; color:var(--muted); font-size:14px; }
+.history-content input,.history-content select { width:100%; min-height:44px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:0 10px; color:var(--text); font-size:16px; }
+.history-dates { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.history-content progress { width:100%; accent-color:var(--lime); }
+#history-status { color:var(--muted); margin:0; }
+
+.history-candidates { display:flex; flex-direction:column; gap:6px; }
+.history-candidate { min-height:44px; background:var(--panel); color:var(--text); border:0; border-radius:8px; padding:8px 10px; text-align:left; }

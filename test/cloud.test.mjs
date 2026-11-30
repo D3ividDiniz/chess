@@ -52,3 +52,18 @@ test('stores the Chess.com username even when no cursor exists yet', async () =>
   assert.equal(calls[0].data.latest, null);
   assert.equal(calls[0].data.expected_user, 'user1');
 });
+
+test('quick analyses and games use one request per hundred', async () => {
+  const cloud = await load();
+  const calls = [];
+  cloud.connect({ rpc: async (name, data) => { calls.push({ name, data }); return { error: null }; } }, { id: 'user1' });
+  const games = Array.from({ length: 101 }, (_, index) => ({
+    id: `local-${index}`, pgn: '1. e4 *', quickAnalysis: { version: 1, whiteAccuracy: 85 },
+  }));
+  await cloud.saveQuick(games);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].name, 'save_chess_quick_analyses');
+  assert.equal(calls[0].data.items.length, 100);
+  assert.equal(calls[0].data.items[0].game.pgn, '1. e4 *');
+  assert.equal(calls[0].data.items[0].data.whiteAccuracy, 85);
+});

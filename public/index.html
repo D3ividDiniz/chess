@@ -44,10 +44,26 @@
         <details class="pgn-import"><summary>Importar PGN</summary>
           <form id="pgn-form" class="pgn-form"><textarea id="pgn-input" aria-label="PGN da partida" placeholder="Cole o PGN da partida"></textarea><button class="fetch-button" data-async type="submit">Abrir partida</button></form>
         </details>
-        <div class="account-actions"><button id="sync-games" class="account-button" type="button">↻ Sincronizar</button><button id="account-button" class="account-button" type="button">Entrar na conta</button></div>
+        <div class="account-actions"><button id="sync-games" class="account-button" type="button">↻ Sincronizar</button><button id="open-history" class="account-button" type="button">Histórico</button><button id="account-button" class="account-button" type="button">Entrar na conta</button></div>
       </div>
       <div class="list-heading" id="list-heading" hidden><span id="game-count"></span><button id="filter-select" type="button">Todas</button></div>
       <div id="games-list" class="games-list"><div class="empty-list">Busque partidas ou cole um PGN.</div></div>
+    </section>
+
+    <section class="view history-view" id="view-history">
+      <div class="history-heading"><button id="history-back" type="button" class="back-button" aria-label="Voltar">‹</button><h1>Histórico</h1></div>
+      <div class="history-content">
+        <label>Usuário do Chess.com<input id="history-username" autocomplete="off" autocapitalize="none" placeholder="Seu usuário"></label>
+        <label>Importar<select id="history-import-count"><option value="100">Últimas 100 partidas</option><option value="1000">Últimas 1.000 partidas</option><option value="all">Todo o histórico</option></select></label>
+        <div class="history-dates"><label>De<input id="history-from" type="date"></label><label>Até<input id="history-to" type="date"></label></div>
+        <button id="history-import" type="button" class="primary-button">Importar partidas</button>
+        <label>Analisar<select id="history-analysis-count"><option value="50">Próximas 50 partidas</option><option value="100">Próximas 100 partidas</option><option value="1000">Próximas 1.000 partidas</option><option value="all">Todas ainda não analisadas</option></select></label>
+        <button id="history-analyze" type="button" class="primary-button">Analisar rapidamente</button>
+        <button id="history-pause" type="button" class="secondary-button" hidden>Pausar após partida atual</button>
+        <progress id="history-progress" max="100" value="0" hidden></progress>
+        <p id="history-status" role="status" aria-live="polite">Escolha o que deseja importar ou analisar.</p>
+        <div id="history-candidates" class="history-candidates"></div>
+      </div>
     </section>
 
     <section class="view board-view" id="view-review">
