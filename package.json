@@ -5,5 +5,5 @@
   "description": "Chess games, analysis and Stockfish play in your browser",
   "engines": { "node": ">=20" },
   "scripts": { "start": "node server.js", "dev": "node server.js", "test": "node --test test/*.test.mjs" },
-  "dependencies": { "chess.js": "^1.4.0", "express": "^5.1.0", "stockfish": "^16.0.0" }
+  "dependencies": { "@supabase/supabase-js": "2.100.0", "chess.js": "^1.4.0", "express": "^5.1.0", "stockfish": "^16.0.0" }
 }

@@ -1,0 +1,59 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
+
+const source = await readFile('public/js/login.js', 'utf8');
+
+function setup(hasClient = true) {
+  const elements = Object.fromEntries(['login-page', 'login-google', 'login-guest', 'account-button', 'login-error'].map(id => [id, {
+    hidden: false, disabled: false, textContent: '', dataset: {},
+    addEventListener(_type, listener) { this.click = listener; },
+  }]));
+  const calls = [];
+  const stored = new Map();
+  let callback;
+  const client = { auth: {
+    onAuthStateChange(listener) { callback = listener; },
+    async signInWithOAuth(options) { calls.push(options); return { error: null }; },
+    async signOut(options) { calls.push(options); return { error: null }; },
+  } };
+  const context = {
+    document: { querySelector: selector => elements[selector.slice(1)] },
+    window: { location: { origin: 'https://www.dabliuchess.space', hash: '' }, ...(hasClient ? { supabase: { createClient: () => client } } : {}) },
+    sessionStorage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key) },
+    URLSearchParams,
+  };
+  vm.runInNewContext(source, context);
+  return { elements, calls, session: value => callback('INITIAL_SESSION', value) };
+}
+
+test('guest can continue and reopen Google login', async () => {
+  const { elements, calls, session } = setup();
+  session(null);
+  assert.equal(elements['login-page'].hidden, false);
+  elements['login-guest'].click();
+  assert.equal(elements['login-page'].hidden, true);
+  await elements['account-button'].click();
+  assert.equal(elements['login-page'].hidden, false);
+  await elements['login-google'].click();
+  assert.equal(calls[0].provider, 'google');
+  assert.equal(calls[0].options.redirectTo, 'https://www.dabliuchess.space/');
+});
+
+test('a signed-in session closes the login and signs out locally', async () => {
+  const { elements, calls, session } = setup();
+  session({ user: { id: 'user' } });
+  assert.equal(elements['login-page'].hidden, true);
+  assert.equal(elements['account-button'].textContent, 'Sair da conta');
+  await elements['account-button'].click();
+  assert.equal(calls[0].scope, 'local');
+  assert.equal(elements['login-page'].hidden, false);
+});
+
+test('login failure leaves guest access available', async () => {
+  const { elements } = setup(false);
+  assert.match(elements['login-error'].textContent, /Não foi possível/);
+  elements['login-guest'].click();
+  assert.equal(elements['login-page'].hidden, true);
+});

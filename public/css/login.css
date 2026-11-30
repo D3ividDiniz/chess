@@ -1,0 +1,79 @@
+.login-page {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  padding: 22px;
+  background: radial-gradient(circle at 20% 10%, #eef0ebcc, transparent 36%), #f5f6f3;
+  color: #1e2923;
+  font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.login-card {
+  width: min(430px, 100%);
+  padding: clamp(28px, 7vw, 48px);
+  background: #fff;
+  border: 1px solid #e1e6dc;
+  border-radius: 20px;
+  text-align: center;
+}
+.login-mark {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  margin: 0 auto 22px;
+  border-radius: 17px;
+  background: #1e2923;
+  color: #f5f6f3;
+  font-size: 25px;
+  font-weight: 900;
+}
+.login-title {
+  margin: 0;
+  font-family: Manrope, "DM Sans", sans-serif;
+  font-size: clamp(32px, 8vw, 46px);
+  font-weight: 700;
+  letter-spacing: -.06em;
+  line-height: .98;
+}
+.login-copy {
+  max-width: 320px;
+  margin: 16px auto 26px;
+  color: #5c685e;
+  line-height: 1.5;
+}
+.login-button {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 17px;
+  border: 0;
+  border-radius: 12px;
+  background: #c2f17b;
+  color: #22381d;
+  font-size: 14px;
+  font-weight: 700;
+}
+.login-button:disabled { opacity: .6; }
+.login-note { margin: 15px 0 0; color: #68756b; font-size: 11px; }
+.login-error { margin: 14px 0 0; color: #a12626; font-size: 14px; }
+.login-guest {
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: #5c685e;
+  font-size: 14px;
+}
+.account-button {
+  display: block;
+  min-height: 36px;
+  padding: 0 3px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+}

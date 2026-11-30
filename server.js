@@ -28,6 +28,7 @@ app.get('/api/chess/:username/games/:year/:month', async (req, res) => {
     res.status(upstream.status).type('json').send(await upstream.text());
   } catch { res.status(502).json({ error: 'Chess.com não respondeu. Tente novamente.' }); }
 });
+app.get('/vendor/supabase.js', (_req, res) => res.sendFile(path.join(__dirname, 'node_modules', '@supabase', 'supabase-js', 'dist', 'umd', 'supabase.js')));
 app.use('/vendor', express.static(path.join(__dirname, 'public', 'vendor'), { maxAge: '1d' }));
 app.use(express.static(publicDir, { extensions: ['html'] }));
 app.get('*path', (_req, res) => res.sendFile(path.join(publicDir, 'index.html')));
