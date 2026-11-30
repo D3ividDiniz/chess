@@ -5,6 +5,7 @@ import * as Pending from './pending.js';
 import { recentArchives } from './sync.js';
 import { inferChessUsername } from './identity.js';
 import { resumeImport } from './history-import.js';
+import { compareGameDates, displayGameDate } from './game-dates.js';
 import {pgnGame,analyze,ANALYSIS_VERSION} from './analyzer.js';
 import {start, search, configure} from './engine.js';
 import {winPercent, classify, tiers} from './classifier.js';
@@ -15,6 +16,7 @@ import {runExclusive, isBusy} from './busy.js';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 let games=Store.read().games.slice(),active=null,ply=0,flipped=false,gameFilter='all', archiveUser='';
 let hydrationOwner = null;
+let pageOffset = 0, cloudHasMore = false, pageLoading = false, visibleLimit = 500;
 let freeMode=false, variation=[], variationCursor=0, selectedSquare=null, showBest=false, liveResult=null, liveRequest=0, analysisRunning=false;
 function currentChess(){ const start=active?.moves?.[0]?.before; const chess=start?new Chess(start):new Chess(); for(let i=0;i<ply;i++)chess.move(active.moves[i].san); for(let i=0;i<variationCursor;i++)chess.move(variation[i]); return chess; }
 function resetVariation(){ variation=[]; variationCursor=0; selectedSquare=null; liveResult=null; liveRequest++; }
@@ -273,11 +275,11 @@ function gameSide(game) {
 function renderGameList() {
   const host = $('#games-list');
   const saved = new Map(Store.read().games.map(game => [game.id, game]));
-  const visible = games.filter(game => gameFilter === 'all' || (gameFilter === 'saved'
+  const visible = games.slice().sort(compareGameDates).filter(game => gameFilter === 'all' || (gameFilter === 'saved'
     ? saved.has(game.id)
     : saved.get(game.id)?.analysis?.version === ANALYSIS_VERSION && saved.get(game.id).analysis.tags.some(tag => tag.category === 'Brilhante')));
   $('#list-heading').hidden = !games.length;
-  $('#game-count').textContent = `${games.length} partidas`;
+  $('#game-count').textContent = `${Math.min(visible.length, visibleLimit)} partidas${visible.length > visibleLimit || cloudHasMore ? ' carregadas' : ''}`;
   $('#filter-select').hidden = !games.some(game => saved.has(game.id)) && gameFilter === 'all';
   host.replaceChildren();
   if (!visible.length) {
@@ -286,7 +288,7 @@ function renderGameList() {
     state.textContent = games.length ? 'Nenhuma partida neste filtro.' : 'Busque suas partidas ou importe um PGN.';
     host.append(state);
   }
-  for (const game of visible) {
+  for (const game of visible.slice(0, visibleLimit)) {
     const side = gameSide(game);
     const row = document.createElement('button');
     row.type = 'button';
@@ -301,7 +303,7 @@ function renderGameList() {
     const name = document.createElement('strong');
     name.textContent = side === 'w' ? game.black : side === 'b' ? game.white : `${game.white} × ${game.black}`;
     const meta = document.createElement('small');
-    const date = /^\d{4}\.\d{2}\.\d{2}$/.test(game.date) ? game.date.slice(5).split('.').reverse().join('/') : '';
+    const date = displayGameDate(game);
     const time = /^(\d+)(?:\+(\d+))?$/.exec(game.timeControl);
     const clock = time && Number(time[1]) % 60 === 0 ? `${Number(time[1]) / 60}+${time[2] || '0'}` : '';
     meta.textContent = [clock, date].filter(Boolean).join(' · ');
@@ -319,6 +321,43 @@ function renderGameList() {
     row.onclick = () => selectGame(game.id);
     host.append(row);
   }
+  if (visible.length > visibleLimit || cloudHasMore) {
+    const more = document.createElement('button');
+    more.className = 'load-more-games';
+    more.textContent = pageLoading ? 'Carregando…' : 'Carregar mais partidas';
+    more.disabled = pageLoading;
+    more.onclick = loadMoreGames;
+    host.append(more);
+  }
+}
+
+async function attachQuick(games) {
+  const quick = await Cloud.loadQuickFor(games);
+  const byId = new Map(games.map(game => [game.id, game]));
+  for (const item of quick) { const game = byId.get(item.source_game_id); if (game) game.quickAnalysis = item.data; }
+}
+
+async function loadMoreGames() {
+  if (pageLoading) return;
+  pageLoading = true;
+  const owner = Store.owner();
+  renderGameList();
+  try {
+    if (cloudHasMore) {
+      const page = await Cloud.loadPage(pageOffset);
+      await attachQuick(page.games);
+      if (Store.owner() !== owner) return;
+      pageOffset += page.count;
+      cloudHasMore = page.count === 500;
+      Store.merge(page.games);
+      const all = new Map(games.map(game => [game.id, game]));
+      const saved = new Map(Store.read().games.map(game => [game.id, game]));
+      for (const game of page.games) all.set(game.id, saved.get(game.id) || game);
+      games = [...all.values()];
+    }
+    visibleLimit += 500;
+  } catch (error) { notice(error.message, true); }
+  finally { pageLoading = false; if (Store.owner() === owner) renderGameList(); }
 }
 function selectGame(id) {
   active = Store.get(id) || games.find(game => game.id === id);
@@ -511,32 +550,31 @@ document.addEventListener('dabliu:session', async event => {
   active = null;
   resetVariation();
   switchView('analyze');
-  games = Store.read().games.slice();
+  pageOffset = 0; cloudHasMore = false; visibleLimit = 500;
+  games = Store.read().games.slice().sort(compareGameDates).slice(0, 500);
   archiveUser = knownUsername() || inferChessUsername(games);
   $('#username').value = archiveUser;
   renderGameList();
   if (!owner) return;
   try {
-    const remote = await Cloud.load();
-    if (Store.owner() !== owner) return;
-    const quick = await Cloud.loadQuick();
+    const page = await Cloud.loadPage(0);
+    await attachQuick(page.games);
     const queued = await Pending.list(owner);
     if (Store.owner() !== owner) return;
-    const byId = new Map(remote.map(game => [game.id, game]));
-    for (const item of quick) { const game = byId.get(item.source_game_id); if (game) game.quickAnalysis = item.data; }
+    const byId = new Map(page.games.map(game => [game.id, game]));
     for (const item of queued) { const remoteGame = byId.get(item.game.id); byId.set(item.game.id, remoteGame ? { ...item.game, ...remoteGame, quickAnalysis: item.game.quickAnalysis } : item.game); }
-    Store.reconcile([...byId.values()]);
-    while (Store.owner() === owner) {
-      const pending = Store.dirty();
-      const unsent = Store.read().games.filter(game => pending[game.id]);
-      if (!unsent.length) break;
-      await Cloud.save(unsent);
-      if (Store.owner() !== owner) return;
-      Store.clearDirty(pending);
-    }
+    Store.merge([...byId.values()]);
+    const pending = Store.dirty();
+    const unsent = Store.read().games.filter(game => pending[game.id]);
+    await Cloud.save(unsent);
+    if (Store.owner() !== owner) return;
+    Store.clearDirty(pending);
+    pageOffset = page.count;
+    cloudHasMore = page.count === 500;
+    const savedGames = new Map(Store.read().games.map(game => [game.id, game]));
+    games = [...byId.values()].map(game => savedGames.get(game.id) || game);
     const username = await Cloud.lastUsername();
     if (Store.owner() !== owner) return;
-    games = Store.read().games.slice().sort((a, b) => (b.playedAt || b.date || '').localeCompare(a.playedAt || a.date || ''));
     archiveUser = username || knownUsername() || inferChessUsername(games);
     $('#username').value = archiveUser;
     renderGameList();
@@ -667,7 +705,20 @@ $('#history-analyze').onclick = async () => {
   const limit = $('#history-analysis-count').value === 'all' ? Infinity : Number($('#history-analysis-count').value);
   const from = $('#history-from').value, to = $('#history-to').value;
   if (from && to && from > to) { batchRunning = false; $('#history-pause').hidden = true; return notice('A data inicial deve vir antes da final.', true); }
-  const selected = Store.read().games.filter(game => {
+  let available = Store.read().games;
+  if (Cloud.signedIn() && cloudHasMore) {
+    try {
+      batchStatus('Carregando partidas para análise…');
+      const all = await Cloud.load();
+      const quick = await Cloud.loadQuick();
+      const byId = new Map(all.map(game => [game.id, game]));
+      for (const item of quick) { const game = byId.get(item.source_game_id); if (game) game.quickAnalysis = item.data; }
+      if (Store.owner() !== user) throw new Error('A conta mudou durante a análise.');
+      Store.merge(all);
+      available = Store.read().games;
+    } catch (error) { batchStatus(error.message); batchRunning = false; $('#history-pause').hidden = true; return; }
+  }
+  const selected = available.filter(game => {
     const date = (game.playedAt || game.date || '').slice(0, 10).replaceAll('.', '-');
     return !game.quickAnalysis && game.analysis?.version !== ANALYSIS_VERSION && (!from || date >= from) && (!to || date <= to);
   }).sort((a,b) => (b.playedAt || b.date || '').localeCompare(a.playedAt || a.date || '')).slice(0, limit);

@@ -130,3 +130,4 @@ body[data-theme="green"] { --square-light: #e8edce; --square-dark: #72935d; }
 
 .history-candidates { display:flex; flex-direction:column; gap:6px; }
 .history-candidate { min-height:44px; background:var(--panel); color:var(--text); border:0; border-radius:8px; padding:8px 10px; text-align:left; }
+.load-more-games { display:block; width:100%; min-height:48px; border:0; background:transparent; color:var(--lime); font-weight:700; }

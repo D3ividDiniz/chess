@@ -50,28 +50,48 @@ export async function save(games) {
   });
 }
 
-export async function load() {
-  if (!signedIn()) return [];
+export async function loadPage(offset = 0) {
+  if (!signedIn()) return { games: [], count: 0 };
   const user = currentUser, ticket = generation;
+  const { data, error } = await client.from('chess_games')
+    .select('source_game_id,pgn,played_at,analysis')
+    .eq('user_id', user).order('played_at', { ascending: false, nullsFirst: false })
+    .order('source').order('source_game_id').range(offset, offset + 499);
+  if (error) throw new Error('Não foi possível carregar as partidas da conta.');
+  checkSession(user, ticket);
+  const games = [];
+  for (const record of data) {
+    try {
+      const game = pgnGame(record.pgn, record.source_game_id);
+      if (record.played_at) game.playedAt = record.played_at;
+      if (record.analysis) game.analysis = record.analysis;
+      games.push(game);
+    } catch { /* Continue loading other games if a PGN is invalid. */ }
+  }
+  return { games, count: data.length };
+}
+
+export async function load() {
   const games = [];
   for (let offset = 0; ; offset += 500) {
-    checkSession(user, ticket);
-    const { data, error } = await client.from('chess_games')
-      .select('source_game_id,pgn,played_at,analysis')
-      .eq('user_id', user).order('source').order('source_game_id').range(offset, offset + 499);
-    if (error) throw new Error('Não foi possível carregar as partidas da conta.');
-    checkSession(user, ticket);
-    for (const record of data) {
-      try {
-        const game = pgnGame(record.pgn, record.source_game_id);
-        if (record.played_at) game.playedAt = record.played_at;
-        if (record.analysis) game.analysis = record.analysis;
-        games.push(game);
-      } catch { /* A damaged PGN does not prevent the rest of the library loading. */ }
-    }
-    if (data.length < 500) break;
+    const page = await loadPage(offset);
+    games.push(...page.games);
+    if (page.count < 500) return games;
   }
-  return games;
+}
+
+export async function loadQuickFor(games) {
+  if (!signedIn() || !games.length) return [];
+  const user = currentUser, ticket = generation;
+  const batches = [];
+  for (let offset = 0; offset < games.length; offset += 50) batches.push(games.slice(offset, offset + 50).map(game => game.id));
+  const results = await Promise.all(batches.map(ids => client.from('chess_quick_analyses').select('source_game_id,data')
+    .eq('user_id', user).in('source_game_id', ids)));
+  checkSession(user, ticket);
+  if (results.some(result => result.error)) throw new Error('Não foi possível carregar as análises rápidas.');
+  const result = results.flatMap(page => page.data);
+
+  return result;
 }
 
 export async function cursor(username) {
