@@ -71,3 +71,36 @@ body[data-busy=true]::after { pointer-events: none; background: transparent; }
 .bottom-nav { background: #22252c; }
 .nav-button.active { background: #333d30; }
 .notice, .loading-indicator { top: max(8px, env(safe-area-inset-top, 0px)); }
+
+.move-feedback { align-items: center; min-height: 52px; }
+.insight-badge {
+  display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px;
+  border-radius: 8px; background: #535867; color: #fff; font: 800 17px var(--sans);
+}
+.insight-badge[data-tone="very-good"], .insight-badge[data-tone="good"] { background: #a6cf78; color: #202b18; }
+.insight-badge[data-tone="excellent"] { background: #69b9a5; color: #142c25; }
+.insight-badge[data-tone="inaccuracy"] { background: #f5cf63; color: #352903; }
+.insight-badge[data-tone="mistake"] { background: #f6a75c; color: #3a230b; }
+.insight-badge[data-tone="blunder"] { background: #ff8d87; color: #3d1718; }
+.insight-badge[data-tone="brilliant"] {
+  background: #82e2ff; color: #10334c; box-shadow: 0 0 8px #8ee9ffb0, 0 0 19px #6acfff69;
+}
+.insight-badge.loading { background: #333842; }
+.insight-badge.loading::after {
+  content: ""; width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid #747b8a; border-top-color: #fff; animation: move-spin .75s linear infinite;
+}
+@keyframes move-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .insight-badge.loading::after { animation: none; } }
+
+body[data-theme="wood"] { --square-light: #f0dbb8; --square-dark: #a57856; }
+body[data-theme="green"] { --square-light: #e8edce; --square-dark: #72935d; }
+.board-themes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 10px 0 0; padding: 5px; border: 0; }
+.board-themes legend { padding: 0 0 3px; color: var(--muted); font-size: 13px; }
+.board-themes label { display: flex; align-items: center; gap: 5px; min-height: 40px; cursor: pointer; font-size: 13px; }
+.board-themes input { margin: 0; accent-color: var(--lime); }
+.theme-swatch { width: 16px; height: 16px; border-radius: 4px; background: linear-gradient(135deg, var(--swatch-light) 50%, var(--swatch-dark) 50%); }
+.theme-swatch.wood { --swatch-light: #f0dbb8; --swatch-dark: #a57856; }
+.theme-swatch.green { --swatch-light: #e8edce; --swatch-dark: #72935d; }
+.theme-swatch.blue { --swatch-light: #dceaf4; --swatch-dark: #6489aa; }
+.theme-swatch.purple { --swatch-light: #e8def3; --swatch-dark: #8972a8; }

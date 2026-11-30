@@ -10,7 +10,7 @@
   <title>Dabliu Chess</title>
 <link rel="stylesheet" href="/css/review.css">
 </head>
-<body data-theme="green">
+<body data-theme="wood">
   <div id="notice" class="notice" role="status" hidden></div><div id="loading-indicator" class="loading-indicator" role="status" hidden>Processando…</div>
 
   <main class="app-shell">
@@ -44,7 +44,7 @@
       <div class="move-strip" id="moves" aria-label="Lances da partida"></div>
       <div id="variation-line" class="move-strip" hidden></div>
       <div class="move-feedback" aria-live="polite">
-        <strong id="insight-title"></strong><span id="insight-detail"></span><button id="analyze-button" type="button" hidden>Tentar novamente</button>
+        <span id="insight-badge" class="insight-badge" aria-hidden="true" hidden></span><strong id="insight-title"></strong><span id="insight-detail"></span><button id="analyze-button" type="button" hidden>Tentar novamente</button>
       </div>
       <div class="review-controls">
         <button id="mode-toggle" type="button"><span aria-hidden="true">⌕</span>Análise livre</button>
@@ -56,6 +56,13 @@
         <select id="brilliant-moves" aria-label="Ir para lance brilhante" hidden></select>
         <button id="best-toggle" type="button">Mostrar melhor lance</button>
         <button id="flip-board" type="button">Virar tabuleiro</button>
+        <fieldset class="board-themes">
+          <legend>Cor do tabuleiro</legend>
+          <label><input type="radio" name="board-theme" value="wood" checked><span class="theme-swatch wood"></span>Madeira</label>
+          <label><input type="radio" name="board-theme" value="green"><span class="theme-swatch green"></span>Verde</label>
+          <label><input type="radio" name="board-theme" value="blue"><span class="theme-swatch blue"></span>Azul</label>
+          <label><input type="radio" name="board-theme" value="purple"><span class="theme-swatch purple"></span>Lilás</label>
+        </fieldset>
         <button id="first-move" type="button">Ir ao início</button>
         <button id="last-move" type="button">Ir ao fim</button>
       </dialog>

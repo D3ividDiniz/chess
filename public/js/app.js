@@ -2,7 +2,7 @@ import {Chess} from '/vendor/chess.js';
 import * as Store from './storage.js';
 import {pgnGame,analyze,ANALYSIS_VERSION} from './analyzer.js';
 import {start, search, configure} from './engine.js';
-import {winPercent, classify} from './classifier.js';
+import {winPercent, classify, tiers} from './classifier.js';
 import {drawArrows} from './boardOverlay.js';
 import {initPlay,isActive as isPlayActive} from './play.js';
 import {pieceSvg} from './pieces.js';
@@ -15,7 +15,50 @@ function currentChess(){ const start=active?.moves?.[0]?.before; const chess=sta
 function resetVariation(){ variation=[]; variationCursor=0; selectedSquare=null; liveResult=null; liveRequest++; }
 function moveNotation(fen,uci){if(!fen||!uci)return '';try{const chess=new Chess(fen), move=chess.move({from:uci.slice(0,2),to:uci.slice(2,4),promotion:uci.slice(4)||'q'});return move?.san||uci;}catch{return uci}}
 function displayEval(cp){return `${cp>=0?'+':''}${(cp/100).toFixed(1)}`;}
-async function evaluateVariation(){ if(!freeMode||!active||analysisRunning)return; const chess=currentChess(),fen=chess.fen(),ticket=++liveRequest; liveResult=null; renderGame(); if(chess.isGameOver()){liveResult={cp:chess.isCheckmate()?(chess.turn()==='w'?-1000:1000):0,mate:chess.isCheckmate()?(chess.turn()==='w'?-0.1:0.1):null,best:null};renderGame();return;} try{await configure({skill:20,elo:2800,unlimited:true}); if(ticket!==liveRequest||!freeMode||!active||currentChess().fen()!==fen)return; const result=await search(fen,{depth:12}); if(ticket!==liveRequest||!freeMode||currentChess().fen()!==fen)return; const info=result.info;if(!info||!info.kind)throw new Error('Avaliação indisponível');const cp=(info.kind==='mate'?(info.value>0?1000:-1000):info.value)*(chess.turn()==='w'?1:-1);const last=variation[variationCursor-1];let category=null;if(last&&Number.isFinite(last.beforeCp)){const before=last.color==='w'?winPercent(last.beforeCp):100-winPercent(last.beforeCp);const after=last.color==='w'?winPercent(cp):100-winPercent(cp);const loss=Math.max(0,before-after);category=classify({loss,bestMatch:last.uci===last.beforeBest,beforeWin:before,afterWin:after,sacrifice:false,pawn:last.piece==='p',forcedMateMiss:false});}liveResult={cp,mate:info.kind==='mate'?info.value*(chess.turn()==='w'?1:-1):null,best:result.best,category};renderGame();}catch(e){if(ticket===liveRequest){$('#insight-detail').textContent='Não foi possível avaliar a posição. Tente novamente.';}} }
+async function evaluateVariation() {
+  if (!freeMode || !active || !variationCursor) return;
+  const chess = currentChess();
+  const fen = chess.fen();
+  const last = variation[variationCursor - 1];
+  const ticket = ++liveRequest;
+  const isCurrent = () => ticket === liveRequest && freeMode && currentChess().fen() === fen;
+  const whiteCp = (info, position) => {
+    if (!info?.kind) throw new Error('Avaliação indisponível.');
+    const score = info.kind === 'mate' ? (info.value > 0 ? 1000 : -1000) : info.value;
+    return score * (position.turn() === 'w' ? 1 : -1);
+  };
+  liveResult = null;
+  renderGame();
+  try {
+    await configure({ skill: 20, elo: 2800, unlimited: true });
+    if (!isCurrent()) return;
+    const result = chess.isGameOver() ? {
+      best: null, info: chess.isCheckmate() ? { kind: 'mate', value: 0 } : { kind: 'cp', value: 0 },
+    } : await search(fen, { depth: 12 });
+    if (!isCurrent()) return;
+
+    const cp = whiteCp(result.info, chess);
+    const before = new Chess(last.before);
+    const baseline = Number.isFinite(last.beforeCp) ? { cp: last.beforeCp, best: last.beforeBest } : null;
+    const beforeSearch = baseline ? null : await search(last.before, { depth: 12 });
+    if (!isCurrent()) return;
+    const beforeCp = baseline?.cp ?? whiteCp(beforeSearch.info, before);
+    const moverWin = score => last.color === 'w' ? winPercent(score) : 100 - winPercent(score);
+    const beforeWin = moverWin(beforeCp);
+    const afterWin = moverWin(cp);
+    const category = classify({
+      loss: Math.max(0, beforeWin - afterWin), bestMatch: last.uci === (baseline?.best ?? beforeSearch?.best),
+      beforeWin, afterWin, sacrifice: false, pawn: last.piece === 'p', forcedMateMiss: false,
+    });
+    const side = chess.turn() === 'w' ? 1 : -1;
+    const mate = result.info.kind === 'mate' ? (result.info.value || -0.1) * side : null;
+    liveResult = { cp, mate, best: result.best, category };
+  } catch {
+    if (!isCurrent()) return;
+    liveResult = { error: true };
+  }
+  renderGame();
+}
 
 let partialAnalysis, analysisError=false;
 
@@ -107,17 +150,21 @@ function renderGame() {
   const best = variationCursor ? liveResult?.best : analysis?.bestMoves[freeMode ? ply : ply - 1];
   const bestSan = moveNotation(freeMode ? chess.fen() : currentMove?.before, best);
   drawArrows(showBest && (freeMode || best !== currentMove?.uci) ? best : null, null, flipped);
-  const title = $('#insight-title');
-  title.dataset.tone = tag?.tone || '';
-  title.textContent = variationCursor ? liveResult?.category || 'Variante'
-    : tag ? `${tag.symbol} ${tag.category}`
-    : freeMode ? 'Análise livre' : ply ? currentMove.san : 'Posição inicial';
-  const detail = $('#insight-detail');
-  detail.textContent = variationCursor ? (liveResult ? (bestSan && `Melhor: ${bestSan}`) : 'Calculando…')
+  const variationTag = liveResult?.category ? tiers[liveResult.category] : null;
+  const currentTag = variationCursor ? variationTag : tag;
+  const waiting = variationCursor ? !liveResult : analysisRunning && (!analysis || !analysis.tags[ply - 1]);
+  const badge = $('#insight-badge');
+  badge.hidden = !waiting && !currentTag;
+  badge.classList.toggle('loading', waiting);
+  badge.dataset.tone = currentTag?.tone || '';
+  badge.textContent = waiting ? '' : currentTag?.symbol || '';
+  $('#insight-title').textContent = waiting ? 'Analisando…'
+    : variationCursor ? liveResult?.category || 'Variante'
+    : tag?.category || (freeMode ? 'Análise livre' : ply ? currentMove.san : 'Posição inicial');
+  $('#insight-detail').textContent = waiting ? ''
+    : variationCursor ? (liveResult.error ? 'Avaliação indisponível.' : bestSan && `Melhor: ${bestSan}`)
     : tag?.sacrificeReply ? `Compensação confirmada após ${tag.sacrificeReply}`
-    : tag && bestSan && best !== currentMove.uci ? `Melhor: ${bestSan}`
-    : freeMode ? (bestSan && `Melhor: ${bestSan}`) : '';
-  if (analysisRunning && !analysis?.tags[ply - 1] && !variationCursor) detail.textContent = 'Analisando…';
+    : bestSan && (freeMode || (tag && best !== currentMove.uci)) ? `Melhor: ${bestSan}` : '';
   $('#analyze-button').hidden = !analysisError;
   $('#prev-move').disabled = ply === 0 && !variationCursor;
   $('#next-move').disabled = variation.length ? variationCursor >= variation.length : ply >= active.moves.length;
@@ -261,7 +308,7 @@ async function runAnalysis() {
     analysisRunning = false;
     renderGame();
     if (active?.id !== game.id && active?.analysis?.version !== ANALYSIS_VERSION && $('#view-review').classList.contains('active')) runAnalysis();
-    else if (freeMode && variationCursor) evaluateVariation();
+
   }
 }
 
@@ -318,9 +365,25 @@ document.addEventListener('keydown',event=>{if(isBusy()||$('#review-menu').open|
 
 $('#mode-toggle').onclick=()=>{freeMode=!freeMode;resetVariation();renderGame();};
 $('#review-options').onclick=()=>$('#review-menu').showModal();
+const themeInputs = $$('input[name="board-theme"]');
+try {
+  const storedTheme = localStorage.getItem('dabliu-board-theme');
+  const savedTheme = themeInputs.find(input => input.value === storedTheme);
+  if (savedTheme) {
+    savedTheme.checked = true;
+    document.body.dataset.theme = savedTheme.value;
+  }
+} catch { /* The current theme still works with storage disabled. */ }
+for (const input of themeInputs) {
+  input.onchange = () => {
+    document.body.dataset.theme = input.value;
+    try { localStorage.setItem('dabliu-board-theme', input.value); } catch { /* Session only. */ }
+  };
+}
+
 $('#brilliant-moves').onchange=event=>{if(event.target.value){$('#review-menu').close();resetVariation();setPly(+event.target.value);}};
 $('#best-toggle').onclick=()=>{showBest=!showBest;$('#review-menu').close();renderGame();};
-function playSquare(square){if(!freeMode||!active||!square)return;const chess=currentChess(),piece=chess.get(square);if(selectedSquare){let move;const beforeCp=variationCursor?liveResult?.cp:active.analysis?.evals?.[ply];const beforeBest=variationCursor?liveResult?.best:active.analysis?.bestMoves?.[ply];const options=chess.moves({square:selectedSquare,verbose:true}).filter(m=>m.to===square);let promotion='q';if(options.some(m=>m.promotion)){const chosen=prompt('Promoção: D (dama), T (torre), B (bispo) ou C (cavalo)', 'D');if(chosen===null)return;promotion=({d:'q',t:'r',b:'b',c:'n'})[chosen.toLowerCase()]||'q';}try{move=chess.move({from:selectedSquare,to:square,promotion});}catch{}if(move){variation=variation.slice(0,variationCursor);variation.push({from:move.from,to:move.to,promotion:move.promotion,san:move.san,uci:move.from+move.to+(move.promotion||''),color:move.color,piece:move.piece,beforeCp,beforeBest});variationCursor++;selectedSquare=null;liveResult=null;renderGame();evaluateVariation();return;}}selectedSquare=piece?.color===chess.turn()?square:null;renderGame();}
+function playSquare(square){if(!freeMode||!active||!square)return;const chess=currentChess(),piece=chess.get(square);if(selectedSquare){let move;const beforeCp=variationCursor?liveResult?.cp:(active.analysis?.version === ANALYSIS_VERSION ? active.analysis : partialAnalysis)?.evals?.[ply];const beforeBest=variationCursor?liveResult?.best:(active.analysis?.version === ANALYSIS_VERSION ? active.analysis : partialAnalysis)?.bestMoves?.[ply];const options=chess.moves({square:selectedSquare,verbose:true}).filter(m=>m.to===square);let promotion='q';if(options.some(m=>m.promotion)){const chosen=prompt('Promoção: D (dama), T (torre), B (bispo) ou C (cavalo)', 'D');if(chosen===null)return;promotion=({d:'q',t:'r',b:'b',c:'n'})[chosen.toLowerCase()]||'q';}try{move=chess.move({from:selectedSquare,to:square,promotion});}catch{}if(move){variation=variation.slice(0,variationCursor);variation.push({from:move.from,to:move.to,promotion:move.promotion,san:move.san,uci:move.from+move.to+(move.promotion||''),color:move.color,piece:move.piece,before:move.before,beforeCp,beforeBest});variationCursor++;selectedSquare=null;liveResult=null;renderGame();evaluateVariation();return;}}selectedSquare=piece?.color===chess.turn()?square:null;renderGame();}
 let dragFrom=null, ignoreClick=false;
 $('#board').addEventListener('pointerdown',event=>{dragFrom=event.target.closest('[data-square]')?.dataset.square||null;});
 $('#board').addEventListener('pointerup',event=>{const to=document.elementFromPoint(event.clientX,event.clientY)?.closest('#board [data-square]')?.dataset.square;if(dragFrom&&to&&dragFrom!==to&&freeMode){playSquare(dragFrom);playSquare(to);ignoreClick=true;setTimeout(()=>{ignoreClick=false},0);}dragFrom=null;});

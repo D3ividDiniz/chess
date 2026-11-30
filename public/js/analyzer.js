@@ -2,7 +2,7 @@ import { Chess } from '/vendor/chess.js';
 import { configure, search } from './engine.js';
 import { winPercent, classify, accuracy, tiers } from './classifier.js';
 
-export const ANALYSIS_VERSION = 5;
+export const ANALYSIS_VERSION = 6;
 
 function cleanPgn(pgn) {
   return String(pgn || '')
@@ -65,15 +65,25 @@ function sideWin(whiteScore, color) {
   return color === 'w' ? whiteWin : 100 - whiteWin;
 }
 
-// Only a capture of the piece just moved can support this conservative label.
+// Resolve exchanges on the offered square. Either side may decline a recapture.
+function exchangeBalance(fen, square, mover) {
+  const position = new Chess(fen);
+  const balance = material(fen, mover);
+  const replies = position.moves({ verbose: true })
+    .filter(move => move.to === square && move.captured);
+  const choose = position.turn() === mover ? Math.max : Math.min;
+  return replies.reduce((best, reply) => choose(best, exchangeBalance(reply.after, square, mover)), balance);
+}
+
 export function sacrificeReplies(move) {
   const destination = move.uci.slice(2, 4);
-  const piece = new Chess(move.after).get(destination);
-  if (!piece || piece.type === 'p' || piece.type === 'k' || move.pawn) return [];
+  const position = new Chess(move.after);
+  const piece = position.get(destination);
+  if (!piece || piece.type === 'p' || piece.type === 'k' || move.pawn || position.isCheckmate()) return [];
   const balance = material(move.before, move.color);
-  return new Chess(move.after).moves({ verbose: true }).filter(reply =>
+  return position.moves({ verbose: true }).filter(reply =>
     reply.to === destination && reply.captured === piece.type &&
-    balance - material(reply.after, move.color) >= 2);
+    balance - exchangeBalance(reply.after, destination, move.color) >= 2);
 }
 
 async function verifiedSacrifice(move, depth, beforeWin, afterWin, loss) {
@@ -85,22 +95,14 @@ async function verifiedSacrifice(move, depth, beforeWin, afterWin, loss) {
   const played = best.best === move.uci ? best : await search(move.before, { depth: verificationDepth, onlyMove: move.uci });
   const bestScore = sideWin(scoreToWhite(move.before, best.info), move.color);
   const playedScore = sideWin(scoreToWhite(move.before, played.info), move.color);
-  if (playedScore < 50 || playedScore >= 100 || bestScore - playedScore > 1.25 || bestScore >= 92) return null;
+  if (playedScore < 50 || bestScore - playedScore > 1.25 || bestScore >= 92) return null;
 
-  const balance = material(move.before, move.color);
   for (const reply of replies) {
-    const probe = new Chess(reply.after);
-    if (probe.isGameOver()) continue;
-    // Ordinary recaptures that immediately restore the material aren't sacrifices.
-    if (probe.moves({ verbose: true }).some(next => next.to === reply.to && next.captured &&
-        balance - material(next.after, move.color) < 2)) continue;
+    if (new Chess(reply.after).isGameOver()) continue;
     const response = await search(reply.after, { depth: verificationDepth });
     const acceptedScore = sideWin(scoreToWhite(reply.after, response.info), move.color);
-    if (acceptedScore < playedScore - 2.5 || !response.info.pv?.length) continue;
-    for (const uci of response.info.pv.slice(0, 2)) {
-      probe.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
-    }
-    if (balance - material(probe.fen(), move.color) >= 2) return reply.san;
+    // Tactical payback is the compensation; it may recover material immediately elsewhere.
+    if (acceptedScore >= playedScore - 2.5) return reply.san;
   }
   return null;
 }

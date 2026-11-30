@@ -45,3 +45,9 @@ test('a newly offered knight can be captured by a pawn', () => {
   const game = pgnGame('[SetUp "1"]\n[FEN "4k3/4p3/8/8/4N3/8/8/4K3 w - - 0 1"]\n\n1. Nd6+ *', 'offer');
   assert.deepEqual(sacrificeReplies(game.moves[0]).map(reply => reply.san), ['exd6']);
 });
+
+test('16.Nd5 offers a real sacrifice to exd5 while Nxd5 allows an even exchange', () => {
+  const position = '3r1rk1/1p1qb1pp/p2ppn2/1Pp3N1/2P5/P1NQP2P/1B3PP1/R3K2R w KQ - 0 16';
+  const game = pgnGame(`[SetUp "1"]\n[FEN "${position}"]\n\n16. Nd5 *`, 'nd5');
+  assert.deepEqual(sacrificeReplies(game.moves[0]).map(reply => reply.san), ['exd5']);
+});
