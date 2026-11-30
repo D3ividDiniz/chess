@@ -51,3 +51,9 @@ test('16.Nd5 offers a real sacrifice to exd5 while Nxd5 allows an even exchange'
   const game = pgnGame(`[SetUp "1"]\n[FEN "${position}"]\n\n16. Nd5 *`, 'nd5');
   assert.deepEqual(sacrificeReplies(game.moves[0]).map(reply => reply.san), ['exd5']);
 });
+
+test('17.Nxf7 does not offer a knight that could escape the trap on h8', () => {
+  const position = '1r5N/3k1pp1/2pqbn1p/p2p4/8/P1P5/1P3PPP/RN1Q1RK1 w - - 1 17';
+  const game = pgnGame(`[SetUp "1"]\n[FEN "${position}"]\n\n17. Nxf7 *`, 'nxf7');
+  assert.deepEqual(sacrificeReplies(game.moves[0]), []);
+});

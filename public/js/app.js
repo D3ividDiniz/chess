@@ -13,7 +13,6 @@ let games=[],active=null,ply=0,flipped=false,gameFilter='all', archiveUser='';
 let freeMode=false, variation=[], variationCursor=0, selectedSquare=null, showBest=false, liveResult=null, liveRequest=0, analysisRunning=false;
 function currentChess(){ const start=active?.moves?.[0]?.before; const chess=start?new Chess(start):new Chess(); for(let i=0;i<ply;i++)chess.move(active.moves[i].san); for(let i=0;i<variationCursor;i++)chess.move(variation[i]); return chess; }
 function resetVariation(){ variation=[]; variationCursor=0; selectedSquare=null; liveResult=null; liveRequest++; }
-function moveNotation(fen,uci){if(!fen||!uci)return '';try{const chess=new Chess(fen), move=chess.move({from:uci.slice(0,2),to:uci.slice(2,4),promotion:uci.slice(4)||'q'});return move?.san||uci;}catch{return uci}}
 function displayEval(cp){return `${cp>=0?'+':''}${(cp/100).toFixed(1)}`;}
 async function evaluateVariation() {
   if (!freeMode || !active || !variationCursor) return;
@@ -148,23 +147,22 @@ function renderGame() {
   $('.eval-meter').style.background = flipped ? '#f5eee3' : '#16171b';
 
   const best = variationCursor ? liveResult?.best : analysis?.bestMoves[freeMode ? ply : ply - 1];
-  const bestSan = moveNotation(freeMode ? chess.fen() : currentMove?.before, best);
   drawArrows(showBest && (freeMode || best !== currentMove?.uci) ? best : null, null, flipped);
-  const variationTag = liveResult?.category ? tiers[liveResult.category] : null;
-  const currentTag = variationCursor ? variationTag : tag;
+  const category = variationCursor ? liveResult?.category : tag?.category;
+  const currentTag = tiers[category];
   const waiting = variationCursor ? !liveResult : analysisRunning && (!analysis || !analysis.tags[ply - 1]);
+  const feedback = $('.move-feedback');
   const badge = $('#insight-badge');
+  const title = $('#insight-title');
+  const label = waiting ? 'Analisando…' : variationCursor
+    ? liveResult?.category || (liveResult?.error ? 'Avaliação indisponível' : '')
+    : tag?.category || '';
+  feedback.dataset.tone = waiting ? '' : currentTag?.tone || '';
   badge.hidden = !waiting && !currentTag;
   badge.classList.toggle('loading', waiting);
-  badge.dataset.tone = currentTag?.tone || '';
   badge.textContent = waiting ? '' : currentTag?.symbol || '';
-  $('#insight-title').textContent = waiting ? 'Analisando…'
-    : variationCursor ? liveResult?.category || 'Variante'
-    : tag?.category || (freeMode ? 'Análise livre' : ply ? currentMove.san : 'Posição inicial');
-  $('#insight-detail').textContent = waiting ? ''
-    : variationCursor ? (liveResult.error ? 'Avaliação indisponível.' : bestSan && `Melhor: ${bestSan}`)
-    : tag?.sacrificeReply ? `Compensação confirmada após ${tag.sacrificeReply}`
-    : bestSan && (freeMode || (tag && best !== currentMove.uci)) ? `Melhor: ${bestSan}` : '';
+  title.hidden = !label;
+  title.textContent = label;
   $('#analyze-button').hidden = !analysisError;
   $('#prev-move').disabled = ply === 0 && !variationCursor;
   $('#next-move').disabled = variation.length ? variationCursor >= variation.length : ply >= active.moves.length;

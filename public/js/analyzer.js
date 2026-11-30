@@ -2,7 +2,7 @@ import { Chess } from '/vendor/chess.js';
 import { configure, search } from './engine.js';
 import { winPercent, classify, accuracy, tiers } from './classifier.js';
 
-export const ANALYSIS_VERSION = 6;
+export const ANALYSIS_VERSION = 7;
 
 function cleanPgn(pgn) {
   return String(pgn || '')
@@ -75,15 +75,35 @@ function exchangeBalance(fen, square, mover) {
   return replies.reduce((best, reply) => choose(best, exchangeBalance(reply.after, square, mover)), balance);
 }
 
+function losingCaptures(position, square, mover, balance) {
+  return position.moves({ verbose: true }).filter(reply =>
+    reply.to === square && reply.captured &&
+    balance - exchangeBalance(reply.after, square, mover) >= 2);
+}
+
 export function sacrificeReplies(move) {
+  const origin = move.uci.slice(0, 2);
   const destination = move.uci.slice(2, 4);
   const position = new Chess(move.after);
   const piece = position.get(destination);
   if (!piece || piece.type === 'p' || piece.type === 'k' || move.pawn || position.isCheckmate()) return [];
+
   const balance = material(move.before, move.color);
-  return position.moves({ verbose: true }).filter(reply =>
-    reply.to === destination && reply.captured === piece.type &&
-    balance - exchangeBalance(reply.after, destination, move.color) >= 2);
+  const replies = losingCaptures(position, destination, move.color, balance);
+  if (!replies.length) return replies;
+
+  // Check whether the move offers a piece that could have been saved.
+  const before = new Chess(move.before);
+  if (before.isCheck()) return replies;
+  const threatFen = move.before.split(' ');
+  threatFen[1] = position.turn();
+  threatFen[3] = '-';
+  const threatened = losingCaptures(new Chess(threatFen.join(' ')), origin, move.color, balance).length;
+  if (!threatened) return replies;
+
+  const escape = before.moves({ square: origin, verbose: true }).some(escapeMove =>
+    !losingCaptures(new Chess(escapeMove.after), escapeMove.to, move.color, balance).length);
+  return escape ? replies : [];
 }
 
 async function verifiedSacrifice(move, depth, beforeWin, afterWin, loss) {
