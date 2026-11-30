@@ -2,6 +2,8 @@ import { Chess } from '/vendor/chess.js';
 import { configure, search } from './engine.js';
 import { winPercent, classify, accuracy, tiers } from './classifier.js';
 
+export const ANALYSIS_VERSION = 5;
+
 function cleanPgn(pgn) {
   return String(pgn || '')
     .replace(/\{\s*\[%[^}]*\]\s*\}/g, '')
@@ -63,14 +65,56 @@ function sideWin(whiteScore, color) {
   return color === 'w' ? whiteWin : 100 - whiteWin;
 }
 
+// Only a capture of the piece just moved can support this conservative label.
+export function sacrificeReplies(move) {
+  const destination = move.uci.slice(2, 4);
+  const piece = new Chess(move.after).get(destination);
+  if (!piece || piece.type === 'p' || piece.type === 'k' || move.pawn) return [];
+  const balance = material(move.before, move.color);
+  return new Chess(move.after).moves({ verbose: true }).filter(reply =>
+    reply.to === destination && reply.captured === piece.type &&
+    balance - material(reply.after, move.color) >= 2);
+}
+
+async function verifiedSacrifice(move, depth, beforeWin, afterWin, loss) {
+  if (depth < 12 || loss > 2.5 || beforeWin >= 92 || afterWin < 50) return null;
+  const replies = sacrificeReplies(move);
+  if (!replies.length) return null;
+  const verificationDepth = Math.min(19, depth + 2);
+  const best = await search(move.before, { depth: verificationDepth });
+  const played = best.best === move.uci ? best : await search(move.before, { depth: verificationDepth, onlyMove: move.uci });
+  const bestScore = sideWin(scoreToWhite(move.before, best.info), move.color);
+  const playedScore = sideWin(scoreToWhite(move.before, played.info), move.color);
+  if (playedScore < 50 || playedScore >= 100 || bestScore - playedScore > 1.25 || bestScore >= 92) return null;
+
+  const balance = material(move.before, move.color);
+  for (const reply of replies) {
+    const probe = new Chess(reply.after);
+    if (probe.isGameOver()) continue;
+    // Ordinary recaptures that immediately restore the material aren't sacrifices.
+    if (probe.moves({ verbose: true }).some(next => next.to === reply.to && next.captured &&
+        balance - material(next.after, move.color) < 2)) continue;
+    const response = await search(reply.after, { depth: verificationDepth });
+    const acceptedScore = sideWin(scoreToWhite(reply.after, response.info), move.color);
+    if (acceptedScore < playedScore - 2.5 || !response.info.pv?.length) continue;
+    for (const uci of response.info.pv.slice(0, 2)) {
+      probe.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+    }
+    if (balance - material(probe.fen(), move.color) >= 2) return reply.san;
+  }
+  return null;
+}
+
 export async function analyze(game, depth, onProgress = () => {}) {
   const losses = { w: [], b: [] }, evals = [], mates = [], bestMoves = [], tags = [];
   await configure({ skill: 20, elo: 2800, unlimited: true });
   const initial = await search(game.moves[0].before, { depth });
   let before = { whiteCp: scoreToWhite(game.moves[0].before, initial.info), best: initial.best, mateWinner: mateWinner(game.moves[0].before, initial.info) };
+  bestMoves.push(before.best);
   evals.push(before.whiteCp);
   mates.push(initial.info?.kind === 'mate' ? initial.info.value * (game.moves[0].before.split(' ')[1] === 'w' ? 1 : -1) : null);
-  onProgress(0, game.moves.length);
+  const snapshot = { evals, mates, bestMoves, tags };
+  onProgress(0, game.moves.length, snapshot);
   for (let index = 0; index < game.moves.length; index += 1) {
     const move = game.moves[index];
     const afterPosition = new Chess(move.after);
@@ -79,42 +123,25 @@ export async function analyze(game, depth, onProgress = () => {}) {
     const beforeWin = sideWin(before.whiteCp, move.color);
     const afterWin = sideWin(afterWhiteCp, move.color);
     const loss = Math.max(0, beforeWin - afterWin);
-    // Verify an offered piece with the engine, including when the opponent declined it.
-    // This is a conservative heuristic; labels are not Chess.com's classifications.
-    let sacrifice = false;
-    if (move.uci === before.best && loss <= 2.5 && !move.pawn) {
-      const reply = new Chess(move.after);
-      for (const candidate of reply.moves({ verbose: true })) {
-        if (!candidate.captured || candidate.captured === 'p') continue;
-        const probe = new Chess(move.after);
-        probe.move(candidate);
-        if (material(move.before, move.color) - material(probe.fen(), move.color) < 2) continue;
-        if (probe.isCheckmate()) continue;
-        const response = probe.isDraw() ? {info:{kind:'cp',value:0}} : await search(probe.fen(), {depth: Math.max(8, depth)});
-        if (!response.info?.kind) continue;
-        const acceptedWin = sideWin(scoreToWhite(probe.fen(), response.info), move.color);
-        if (acceptedWin >= 50 && beforeWin - acceptedWin <= 5) { sacrifice = true; break; }
-      }
-    }
+    const sacrificeReply = await verifiedSacrifice(move, depth, beforeWin, afterWin, loss);
     const preservesWinningMate = afterSearch.info?.kind === 'mate' && afterSearch.info.value <= 0;
     const forcedMateMiss = before.mateWinner === move.color && !preservesWinningMate;
     const category = classify({
       loss, bestMatch: move.uci === before.best, beforeWin, afterWin,
-      sacrifice, pawn: move.pawn, forcedMateMiss,
+      sacrifice: Boolean(sacrificeReply), pawn: move.pawn, forcedMateMiss,
     });
-    tags.push({ category, symbol: tiers[category].symbol, tone: tiers[category].tone, loss: Number(loss.toFixed(1)) });
+    tags.push({ category, symbol: tiers[category].symbol, tone: tiers[category].tone, loss: Number(loss.toFixed(1)), ...(category === 'Brilhante' ? { sacrificeReply } : {}) });
     losses[move.color].push(loss);
     evals.push(afterWhiteCp);
     mates.push(afterSearch.info?.kind === 'mate' ? (afterSearch.info.value === 0 ? (afterPosition.turn() === 'w' ? -0.1 : 0.1) : afterSearch.info.value * (afterPosition.turn() === 'w' ? 1 : -1)) : null);
-    bestMoves.push(before.best);
+    bestMoves.push(afterSearch.best);
     before = { whiteCp: afterWhiteCp, best: afterSearch.best, mateWinner: mateWinner(move.after, afterSearch.info) };
-    onProgress(index + 1, game.moves.length);
+    onProgress(index + 1, game.moves.length, snapshot);
   }
-  bestMoves.push(before.best); // best move in the final position, for free analysis
   return {
     ...game,
     analysis: {
-      version: 4, depth, evals, mates, bestMoves, tags,
+      version: ANALYSIS_VERSION, depth, evals, mates, bestMoves, tags,
       whiteAccuracy: accuracy(losses.w), blackAccuracy: accuracy(losses.b),
       analyzedAt: new Date().toISOString(),
     },

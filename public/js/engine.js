@@ -87,9 +87,12 @@ function boot() {
         }
         if (line.startsWith('info ') && currentSearch) {
           const score = line.match(/\bscore (cp|mate) (-?\d+)/);
-          const pv = line.match(/\bpv\s+([a-h][1-8][a-h][1-8][qrbn]?)/);
+          const pv = line.match(/\bpv\s+(.+)$/)?.[1].split(/\s+/);
           if (score) currentSearch.info = { kind: score[1], value: Number(score[2]), best: currentSearch.info?.best || null };
-          if (pv && currentSearch.info) currentSearch.info.best = pv[1];
+          if (pv && currentSearch.info) {
+            currentSearch.info.best = pv[0];
+            currentSearch.info.pv = pv;
+          }
           return;
         }
         if (line.startsWith('bestmove ') && currentSearch) {
@@ -130,7 +133,7 @@ export function configure({ skill = 10, elo = 1800, unlimited = false } = {}) {
   });
 }
 
-export function search(fen, { depth = 12, movetime = 0 } = {}) {
+export function search(fen, { depth = 12, movetime = 0, onlyMove } = {}) {
   return enqueue(async () => {
     await boot();
     return new Promise((resolve, reject) => {
@@ -149,7 +152,8 @@ export function search(fen, { depth = 12, movetime = 0 } = {}) {
         stopTimer: null,
       };
       worker.postMessage(`position fen ${fen}`);
-      worker.postMessage(movetime ? `go movetime ${movetime}` : `go depth ${Math.max(1, Math.min(22, depth))}`);
+      const budget = movetime ? `movetime ${movetime}` : `depth ${Math.max(1, Math.min(22, depth))}`;
+      worker.postMessage(`go ${budget}${onlyMove ? ' searchmoves ' + onlyMove : ''}`);
     });
   });
 }

@@ -1,6 +1,6 @@
 import {Chess} from '/vendor/chess.js';
 import * as Store from './storage.js';
-import {pgnGame,analyze} from './analyzer.js';
+import {pgnGame,analyze,ANALYSIS_VERSION} from './analyzer.js';
 import {start, search, configure} from './engine.js';
 import {winPercent, classify} from './classifier.js';
 import {drawArrows} from './boardOverlay.js';
@@ -9,44 +9,223 @@ import {pieceSvg} from './pieces.js';
 import {runExclusive, isBusy} from './busy.js';
 
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
-let games=[],active=null,ply=0,flipped=false,source='chesscom',gameFilter='all';
-let freeMode=false, variation=[], variationCursor=0, selectedSquare=null, showBest=true, liveResult=null, liveRequest=0, analysisRunning=false;
+let games=[],active=null,ply=0,flipped=false,gameFilter='all', archiveUser='';
+let freeMode=false, variation=[], variationCursor=0, selectedSquare=null, showBest=false, liveResult=null, liveRequest=0, analysisRunning=false;
 function currentChess(){ const start=active?.moves?.[0]?.before; const chess=start?new Chess(start):new Chess(); for(let i=0;i<ply;i++)chess.move(active.moves[i].san); for(let i=0;i<variationCursor;i++)chess.move(variation[i]); return chess; }
 function resetVariation(){ variation=[]; variationCursor=0; selectedSquare=null; liveResult=null; liveRequest++; }
 function moveNotation(fen,uci){if(!fen||!uci)return '';try{const chess=new Chess(fen), move=chess.move({from:uci.slice(0,2),to:uci.slice(2,4),promotion:uci.slice(4)||'q'});return move?.san||uci;}catch{return uci}}
 function displayEval(cp){return `${cp>=0?'+':''}${(cp/100).toFixed(1)}`;}
 async function evaluateVariation(){ if(!freeMode||!active||analysisRunning)return; const chess=currentChess(),fen=chess.fen(),ticket=++liveRequest; liveResult=null; renderGame(); if(chess.isGameOver()){liveResult={cp:chess.isCheckmate()?(chess.turn()==='w'?-1000:1000):0,mate:chess.isCheckmate()?(chess.turn()==='w'?-0.1:0.1):null,best:null};renderGame();return;} try{await configure({skill:20,elo:2800,unlimited:true}); if(ticket!==liveRequest||!freeMode||!active||currentChess().fen()!==fen)return; const result=await search(fen,{depth:12}); if(ticket!==liveRequest||!freeMode||currentChess().fen()!==fen)return; const info=result.info;if(!info||!info.kind)throw new Error('Avaliação indisponível');const cp=(info.kind==='mate'?(info.value>0?1000:-1000):info.value)*(chess.turn()==='w'?1:-1);const last=variation[variationCursor-1];let category=null;if(last&&Number.isFinite(last.beforeCp)){const before=last.color==='w'?winPercent(last.beforeCp):100-winPercent(last.beforeCp);const after=last.color==='w'?winPercent(cp):100-winPercent(cp);const loss=Math.max(0,before-after);category=classify({loss,bestMatch:last.uci===last.beforeBest,beforeWin:before,afterWin:after,sacrifice:false,pawn:last.piece==='p',forcedMateMiss:false});}liveResult={cp,mate:info.kind==='mate'?info.value*(chess.turn()==='w'?1:-1):null,best:result.best,category};renderGame();}catch(e){if(ticket===liveRequest){$('#insight-detail').textContent='Não foi possível avaliar a posição. Tente novamente.';}} }
 
-const titles={analyze:'Partidas',review:'Análise',play:'Jogar',library:'Salvas'};
+let partialAnalysis, analysisError=false;
 
 function notice(msg,error=false){const el=$('#notice');el.textContent=msg;el.classList.toggle('error',error);el.hidden=false;clearTimeout(notice.timer);notice.timer=setTimeout(()=>el.hidden=true,4000)}
 function squareName(r,c){return'abcdefgh'[flipped?7-c:c]+(flipped?r+1:8-r)}
 function reviewSound(move){try{const C=window.AudioContext||window.webkitAudioContext,ctx=new C(),osc=ctx.createOscillator(),gain=ctx.createGain();osc.type='sine';osc.frequency.value=move?.checkmate||move?.san?.includes('#')?790:move?.check||move?.san?.includes('+')?670:move?.capture?300:450;gain.gain.setValueAtTime(.035,ctx.currentTime);gain.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+.075);osc.connect(gain);gain.connect(ctx.destination);osc.start();osc.stop(ctx.currentTime+.08);osc.onended=()=>ctx.close()}catch{}}
-function renderBoard(target,chess){target.replaceChildren();const matrix=chess.board();for(let r=0;r<8;r++)for(let c=0;c<8;c++){const square=document.createElement('div');square.className=`square ${(r+c)%2?'dark':'light'}`;square.dataset.square=squareName(r,c);const piece=matrix[flipped?7-r:r][flipped?7-c:c];if(piece){const span=document.createElement('span');span.className='piece';span.innerHTML=pieceSvg(piece);square.append(span)}const move=variationCursor?variation[variationCursor-1]:active?.moves?.[ply-1];if(move&&(square.dataset.square===move.uci.slice(0,2)||square.dataset.square===move.uci.slice(2,4))){square.classList.add(square.dataset.square===move.uci.slice(0,2)?'last-from':'last-to');const tag=!variationCursor&&active?.analysis?.tags?.[ply-1];if(tag?.symbol&&square.dataset.square===move.uci.slice(2,4)){const badge=document.createElement('span');badge.className=`square-badge ${tag.tone||''}`;badge.textContent=tag.symbol;badge.title=tag.category;square.append(badge)}}target.append(square)}}
-function renderGame(){
-  if(!active){renderBoard($('#board'),new Chess());return}
-  const chess=currentChess();renderBoard($('#board'),chess); if(freeMode&&selectedSquare){ const targets=chess.moves({square:selectedSquare,verbose:true}); $$('#board .square').forEach(el=>{if(el.dataset.square===selectedSquare)el.classList.add('selected-square'); if(targets.some(m=>m.to===el.dataset.square))el.classList.add('legal')}); }
-  $('#match-title').textContent=`${active.white} × ${active.black}`;$('#opponent-label').textContent=active.date||'—';
-  $('#review-white').textContent=`${active.white}${active.whiteRating?` · ${active.whiteRating}`:''}`;$('#review-black').textContent=`${active.black}${active.blackRating?` · ${active.blackRating}`:''}`;
-  $('#move-counter').textContent=variationCursor?`Variante ${variationCursor}`:ply===0?'Início':`${Math.ceil(ply/2)}${ply%2?'.':'...'}`;
-  const count=active.moves.length,analysisMatchesDepth=active.analysis?.depth===+$('#depth').value && active.analysis?.version===4;$('#prev-move').disabled=ply===0&&!variationCursor;$('#first-move').disabled=ply===0&&!variationCursor;$('#next-move').disabled=variationCursor<variation.length?false:ply>=count||variation.length>0;$('#last-move').disabled=ply>=count&&!variation.length;
-  $('#analyze-button').disabled=!count||analysisMatchesDepth||analysisRunning;$('#analyze-button').textContent=analysisMatchesDepth?'✓ Analisada':active.analysis?'Reanalisar':'Analisar';$('#save-analysis').hidden=!active.analysis;
-  $('#white-accuracy').textContent=active.analysis?`${active.analysis.whiteAccuracy}%`:'—';$('#black-accuracy').textContent=active.analysis?`${active.analysis.blackAccuracy}%`:'—';$('#review-result').textContent=active.result&&active.result!=='*'?active.result:'';const visibleTag=!variationCursor&&active.analysis?.tags?.[ply-1];$('#move-feedback').textContent=visibleTag?`${visibleTag.symbol} ${visibleTag.category} · ${visibleTag.loss}%`:(active.analysis?'Use ‹ › para revisar':'Análise pendente');
-  const cp=variationCursor?(liveResult?.cp??null):(active.analysis?.evals?.[ply]??null),pct=cp===null?50:100/(1+Math.exp(-.00368208*cp));$('#eval-white').style.height=`${flipped?100-pct:pct}%`;const mate=variationCursor?liveResult?.mate:active.analysis?.mates?.[ply];$('#eval-label').textContent=cp===null?'—':mate!=null?`${mate>0?'+':'−'}M${Math.floor(Math.abs(mate))}`:displayEval(cp);$('#eval-white').style.background=flipped?'#252a23':'#edf0e8';$('#board').setAttribute('aria-label',freeMode?'Tabuleiro de análise livre':'Tabuleiro de revisão');
-  const brilliantSelect=$('#brilliant-moves');const brilliants=(active.analysis?.tags||[]).map((tag,i)=>({tag,i})).filter(item=>item.tag.category==='Brilhante');brilliantSelect.replaceChildren(new Option(`Brilhantes: ${brilliants.length}`,''));for(const item of brilliants)brilliantSelect.add(new Option(`${Math.floor(item.i/2)+1}${item.i%2?'...':'.'} ${active.moves[item.i].san} !!`,String(item.i+1)));brilliantSelect.disabled=!brilliants.length;
-  const currentMove=active.moves[ply-1];drawArrows(showBest?(variationCursor?liveResult?.best:active.analysis?.bestMoves?.[freeMode?ply:ply-1]):null,variationCursor?null:currentMove?.uci,flipped);
-  $('#mode-toggle').textContent=freeMode?'▤  Revisão':'⌕  Análise livre';$('#variation-reset').hidden=!freeMode||(!variation.length&&!variationCursor);$('#best-toggle').textContent=showBest?'↗  Ocultar melhor':'↗  Melhor lance';
-  const tag=variationCursor?null:active.analysis?.tags?.[ply-1];$('#insight-icon').textContent=tag?.symbol|| (freeMode?'⌕':'♟');$('#insight-title').textContent=variationCursor?(liveResult?.category||'Análise da variante'):tag?.category|| (analysisRunning?'Analisando partida…':freeMode?'Explore a posição':'Sua revisão começa aqui');
-  const best=variationCursor?liveResult?.best:active.analysis?.bestMoves?.[freeMode?ply:ply-1];$('#insight-detail').textContent=variationCursor?(liveResult?`Avaliação ${displayEval(liveResult.cp)}${best?' · Sugestão: '+moveNotation(chess.fen(),best):''}`:'Calculando esta posição…'):tag?`Lance ${currentMove?.san||''} · perda estimada ${tag.loss}%${best?' · Melhor opção: '+moveNotation(freeMode?chess.fen():currentMove?.before,best):''}`:freeMode?'Toque na peça e depois na casa de destino.':'Avance pelos lances para explorar a partida.';
-  document.querySelectorAll('.variation-line').forEach(el=>el.remove());if(variation.length){const line=document.createElement('span');line.className='variation-line';line.textContent='Variante: '+variation.map((m,i)=>`${i===variationCursor-1?'● ':''}${m.san}`).join(' ');$('#moves').after(line);document.querySelectorAll('.variation-line').forEach((el,i)=>{if(i)el.remove()})}else document.querySelectorAll('.variation-line').forEach(el=>el.remove());
-  const host=$('#moves');host.replaceChildren();for(let i=0;i<count;i+=2){const pair=document.createElement('span');pair.className='move-pair';const num=document.createElement('span');num.className='move-number';num.textContent=`${Math.floor(i/2)+1}.`;pair.append(num);for(let k=i;k<Math.min(i+2,count);k++){const button=document.createElement('button');button.className=`move-btn${ply===k+1?' active':''}`;button.dataset.ply=k+1;button.textContent=active.moves[k].san;const tag=active.analysis?.tags?.[k];if(tag?.symbol){const badge=document.createElement('span');badge.className=`badge ${tag.tone}`;badge.textContent=tag.symbol;button.title=`${tag.category} · perda de ${tag.loss}%`;button.setAttribute('aria-label',`${active.moves[k].san}: ${tag.category}`);button.append(badge)}pair.append(button)}host.append(pair)}
+function renderBoard(target, chess) {
+  const squares = document.createDocumentFragment();
+  const matrix = chess.board();
+  const move = variationCursor ? variation[variationCursor - 1] : active?.moves[ply - 1];
+  const legal = selectedSquare && freeMode ? new Set(chess.moves({ square: selectedSquare, verbose: true }).map(item => item.to)) : new Set();
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      const square = document.createElement('div');
+      const name = squareName(row, col);
+      square.className = `square ${(row + col) % 2 ? 'dark' : 'light'}`;
+      square.dataset.square = name;
+      const piece = matrix[flipped ? 7 - row : row][flipped ? 7 - col : col];
+      if (piece) {
+        const span = document.createElement('span');
+        span.className = 'piece';
+        span.innerHTML = pieceSvg(piece);
+        square.append(span);
+      }
+      if (name === move?.uci?.slice(0, 2)) square.classList.add('last-from');
+      if (name === move?.uci?.slice(2, 4)) square.classList.add('last-to');
+      if (name === selectedSquare) square.classList.add('selected-square');
+      if (legal.has(name)) square.classList.add(piece ? 'capture' : 'legal');
+      if (!col || row === 7) {
+        const coordinate = document.createElement('span');
+        coordinate.className = `square-coordinate ${!col ? 'square-rank' : 'square-file'}`;
+        coordinate.textContent = name[!col ? 1 : 0];
+        coordinate.setAttribute('aria-hidden', 'true');
+        square.append(coordinate);
+      }
+      if (!col && row === 7) {
+        const file = document.createElement('span');
+        file.className = 'square-coordinate square-file';
+        file.textContent = name[0];
+        file.setAttribute('aria-hidden', 'true');
+        square.append(file);
+      }
+      squares.append(square);
+    }
+  }
+  target.replaceChildren(squares);
 }
-function filteredGames(){return games.filter(g=>gameFilter==='all'||(gameFilter==='saved'?!!Store.get(g.id):Store.get(g.id)?.analysis?.tags?.some(t=>t.category==='Brilhante')))}
-function renderGameList(){const host=$('#games-list');host.replaceChildren();$('#game-count').textContent=String(games.length);const visible=filteredGames();if(!visible.length){host.innerHTML=`<div class="empty-list">${games.length?'Nenhuma partida neste filtro.':'Busque partidas ou cole um PGN.'}</div>`;return}for(const game of visible){const card=document.createElement('article');card.className='game-card';card.dataset.id=game.id;const players=document.createElement('div');players.className='players';players.innerHTML=`<span>${escapeHtml(game.white)} <i>${game.whiteRating?escapeHtml(game.whiteRating):''}</i></span><span class="vs">VS</span><span>${escapeHtml(game.black)} <i>${game.blackRating?escapeHtml(game.blackRating):''}</i></span>`;const meta=document.createElement('div');meta.className='game-meta';meta.innerHTML=`<span>${escapeHtml(game.date)}</span><span>${escapeHtml(game.timeControl)}</span><span>${escapeHtml(game.result)}</span>`;card.append(players,meta);if(Store.get(game.id)){const saved=document.createElement('span');saved.className='saved-tag';saved.textContent='SALVA';card.append(saved)}card.onclick=()=>selectGame(game.id);host.append(card)}}
+
+function renderPlayer(target, white, analysis) {
+  const name = white ? active.white : active.black;
+  const rating = white ? active.whiteRating : active.blackRating;
+  const accuracy = white ? analysis?.whiteAccuracy : analysis?.blackAccuracy;
+  const dot = document.createElement('span');
+  dot.className = white ? 'player-color' : 'player-color black';
+  dot.setAttribute('aria-label', white ? 'Brancas' : 'Pretas');
+  const label = document.createElement('strong');
+  label.textContent = rating ? `${name} · ${rating}` : name;
+  target.replaceChildren(dot, label);
+  if (accuracy != null) {
+    const score = document.createElement('span');
+    score.className = 'player-accuracy';
+    score.textContent = `${accuracy}%`;
+    score.title = 'Precisão estimada';
+    target.append(score);
+  }
+}
+
+function renderGame() {
+  if (!active) return;
+  const chess = currentChess();
+  const analysis = active.analysis?.version === ANALYSIS_VERSION ? active.analysis : partialAnalysis;
+  const currentMove = active.moves[ply - 1];
+  const tag = !freeMode && currentMove ? analysis?.tags[ply - 1] : null;
+  renderBoard($('#board'), chess);
+  renderPlayer($('#player-top'), flipped, analysis);
+  renderPlayer($('#player-bottom'), !flipped, analysis);
+
+  const cp = variationCursor ? liveResult?.cp : analysis?.evals[ply];
+  const mate = variationCursor ? liveResult?.mate : analysis?.mates[ply];
+  const evaluation = cp == null ? '—' : mate != null
+    ? `${mate > 0 ? '+' : '−'}M${Math.floor(Math.abs(mate))}` : displayEval(cp);
+  $('#eval-label').textContent = evaluation;
+  $('.eval-meter').setAttribute('aria-label', cp == null ? 'Avaliação indisponível' : `Avaliação: ${evaluation}`);
+  const whiteShare = mate != null ? (mate > 0 ? 100 : 0) : winPercent(cp);
+  $('#eval-white').style.width = `${flipped ? 100 - whiteShare : whiteShare}%`;
+  $('#eval-white').style.background = flipped ? '#16171b' : '#f5eee3';
+  $('.eval-meter').style.background = flipped ? '#f5eee3' : '#16171b';
+
+  const best = variationCursor ? liveResult?.best : analysis?.bestMoves[freeMode ? ply : ply - 1];
+  const bestSan = moveNotation(freeMode ? chess.fen() : currentMove?.before, best);
+  drawArrows(showBest && (freeMode || best !== currentMove?.uci) ? best : null, null, flipped);
+  const title = $('#insight-title');
+  title.dataset.tone = tag?.tone || '';
+  title.textContent = variationCursor ? liveResult?.category || 'Variante'
+    : tag ? `${tag.symbol} ${tag.category}`
+    : freeMode ? 'Análise livre' : ply ? currentMove.san : 'Posição inicial';
+  const detail = $('#insight-detail');
+  detail.textContent = variationCursor ? (liveResult ? (bestSan && `Melhor: ${bestSan}`) : 'Calculando…')
+    : tag?.sacrificeReply ? `Compensação confirmada após ${tag.sacrificeReply}`
+    : tag && bestSan && best !== currentMove.uci ? `Melhor: ${bestSan}`
+    : freeMode ? (bestSan && `Melhor: ${bestSan}`) : '';
+  if (analysisRunning && !analysis?.tags[ply - 1] && !variationCursor) detail.textContent = 'Analisando…';
+  $('#analyze-button').hidden = !analysisError;
+  $('#prev-move').disabled = ply === 0 && !variationCursor;
+  $('#next-move').disabled = variation.length ? variationCursor >= variation.length : ply >= active.moves.length;
+  $('#mode-toggle').lastChild.textContent = freeMode ? 'Revisão' : 'Análise livre';
+  $('#best-toggle').textContent = showBest ? 'Ocultar melhor lance' : 'Mostrar melhor lance';
+
+  const brilliantSelect = $('#brilliant-moves');
+  const brilliantPlies = (analysis?.tags || []).flatMap((entry, index) => entry.category === 'Brilhante' ? [index + 1] : []);
+  brilliantSelect.hidden = !brilliantPlies.length;
+  brilliantSelect.replaceChildren(new Option(`Brilhantes (${brilliantPlies.length})`, ''));
+  for (const index of brilliantPlies) brilliantSelect.add(new Option(moveLabel(active.moves[index - 1]), String(index)));
+
+  const variationLine = $('#variation-line');
+  variationLine.hidden = !variation.length;
+  variationLine.textContent = variation.length ? 'Variante: ' + variation.map(move => move.san).join(' ') : '';
+  renderMoveStrip(analysis);
+}
+
+function moveLabel(move) {
+  return `${move.before.split(' ')[5]}${move.color === 'w' ? '.' : '…'} ${move.san}`;
+}
+
+function renderMoveStrip(analysis) {
+  const host = $('#moves');
+  const scroll = host.scrollLeft;
+  const fragment = document.createDocumentFragment();
+  for (const [index, move] of active.moves.entries()) {
+    const button = document.createElement('button');
+    const tag = analysis?.tags[index];
+    const selected = ply === index + 1;
+    button.type = 'button';
+    button.className = 'move-btn' + (selected ? ' active' : '');
+    button.dataset.ply = index + 1;
+    button.textContent = moveLabel(move);
+    if (selected) button.setAttribute('aria-current', 'step');
+    if (tag) button.setAttribute('aria-label', `${button.textContent}, ${tag.category}`);
+    fragment.append(button);
+  }
+  host.replaceChildren(fragment);
+  host.scrollLeft = scroll;
+  const selected = host.querySelector('.active');
+  if (selected && host.clientWidth && (selected.offsetLeft < scroll || selected.offsetLeft + selected.offsetWidth > scroll + host.clientWidth)) {
+    host.scrollLeft = selected.offsetLeft - host.clientWidth / 2 + selected.offsetWidth / 2;
+  } else if (!ply) host.scrollLeft = 0;
+}
+
+function gameSide(game) {
+  if (!archiveUser || !String(game.id).startsWith('https://www.chess.com/')) return null;
+  return game.white.toLowerCase() === archiveUser ? 'w'
+    : game.black.toLowerCase() === archiveUser ? 'b' : null;
+}
+
+function renderGameList() {
+  const host = $('#games-list');
+  const saved = new Map(Store.read().games.map(game => [game.id, game]));
+  const visible = games.filter(game => gameFilter === 'all' || (gameFilter === 'saved'
+    ? saved.has(game.id)
+    : saved.get(game.id)?.analysis?.version === ANALYSIS_VERSION && saved.get(game.id).analysis.tags.some(tag => tag.category === 'Brilhante')));
+  $('#list-heading').hidden = !games.length;
+  $('#game-count').textContent = `${games.length} partidas`;
+  $('#filter-select').hidden = !games.some(game => saved.has(game.id)) && gameFilter === 'all';
+  host.replaceChildren();
+  if (!visible.length) {
+    const state = document.createElement('div');
+    state.className = 'empty-list';
+    state.textContent = games.length ? 'Nenhuma partida neste filtro.' : 'Busque suas partidas ou importe um PGN.';
+    host.append(state);
+  }
+  for (const game of visible) {
+    const side = gameSide(game);
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'game-row';
+    const result = document.createElement('span');
+    const win = side === 'w' ? '1-0' : '0-1';
+    const draw = game.result === '1/2-1/2';
+    result.className = 'result-mark';
+    result.textContent = side ? (draw ? '=' : game.result === '*' ? '–' : game.result === win ? '+' : '−') : game.result;
+    if (side && !draw && game.result !== '*') result.classList.add(game.result === win ? 'win' : 'loss');
+    result.setAttribute('aria-label', side && !draw && game.result !== '*' ? (game.result === win ? 'Vitória' : 'Derrota') : draw ? 'Empate' : game.result);
+    const name = document.createElement('strong');
+    name.textContent = side === 'w' ? game.black : side === 'b' ? game.white : `${game.white} × ${game.black}`;
+    const meta = document.createElement('small');
+    const date = /^\d{4}\.\d{2}\.\d{2}$/.test(game.date) ? game.date.slice(5).split('.').reverse().join('/') : '';
+    const time = /^(\d+)(?:\+(\d+))?$/.exec(game.timeControl);
+    const clock = time && Number(time[1]) % 60 === 0 ? `${Number(time[1]) / 60}+${time[2] || '0'}` : '';
+    meta.textContent = [clock, date].filter(Boolean).join(' · ');
+    row.append(result, name, meta);
+    row.onclick = () => selectGame(game.id);
+    host.append(row);
+  }
+}
 function escapeHtml(text=''){return String(text).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function selectGame(id){active=Store.get(id)||games.find(g=>g.id===id);ply=0;freeMode=false;$('#analysis-progress').textContent='';resetVariation();renderGame();switchView('review');if(!active.analysis||active.analysis.version!==4)runAnalysis()}
-function switchView(view){if(view==='play'&&analysisRunning){notice('Aguarde a análise terminar para jogar contra o motor.');return}$$('.view').forEach(el=>el.classList.toggle('active',el.id===`view-${view}`));$$('.nav-button').forEach(el=>el.classList.toggle('active',el.dataset.view===view));$('body').classList.toggle('board-mode',view==='review'||view==='play');$('#screen-title').textContent=titles[view]||'Peleleca';if(view==='library')renderLibrary();if(view==='play'&&!isPlayActive()&&!$('#setup-dialog').open)$('#setup-dialog').showModal()}
-function renderLibrary(brilliant=false){const host=$('#library-list');host.replaceChildren();const list=Store.read().games.filter(g=>!brilliant||g.analysis?.tags?.some(t=>t.category==='Brilhante'));$('#storage-usage').textContent=`${list.length} partidas · ${(Store.usage()/1024).toFixed(1)} KB`;if(!list.length){host.innerHTML='<div class="empty-list">Biblioteca vazia</div>';return}for(const game of list){const card=document.createElement('article');card.className='library-card';card.innerHTML=`<p>${escapeHtml(game.date||'PARTIDA')} · ${game.analysis?.depth?`D${game.analysis.depth}`:'PGN'}</p><h3>${escapeHtml(game.white)} × ${escapeHtml(game.black)}</h3><p>${game.moves?.length||0} lances · ${game.analysis?.whiteAccuracy??'—'}% / ${game.analysis?.blackAccuracy??'—'}%</p><div class="card-actions"><button class="text-button open-saved">Abrir →</button><button class="text-button danger-text remove-saved">Remover</button></div>`;card.querySelector('.open-saved').onclick=()=>{active=game;games=[game,...games.filter(g=>g.id!==game.id)];ply=0;freeMode=false;resetVariation();renderGame();renderGameList();switchView('review');if(!active.analysis||active.analysis.version!==4)runAnalysis()};card.querySelector('.remove-saved').onclick=()=>{Store.remove(game.id);renderLibrary(brilliant)};host.append(card)}}
+function selectGame(id) {
+  active = Store.get(id) || games.find(game => game.id === id);
+  ply = 0;
+  flipped = gameSide(active) === 'b';
+  freeMode = false;
+  partialAnalysis = null;
+  analysisError = false;
+  resetVariation();
+  switchView('review');
+  $('#view-review').scrollTop = 0;
+  renderGame();
+  if (active.analysis?.version !== ANALYSIS_VERSION) runAnalysis();
+}
+function switchView(view){if(view==='play'&&analysisRunning){notice('Aguarde a análise terminar para jogar contra o motor.');return}$$('.view').forEach(el=>el.classList.toggle('active',el.id===`view-${view}`));$$('.nav-button').forEach(el=>el.classList.toggle('active',el.dataset.view===view));$('body').classList.toggle('board-mode',view==='review'||view==='play');if(view==='library')renderLibrary();if(view==='play'&&!isPlayActive()&&!$('#setup-dialog').open)$('#setup-dialog').showModal()}
+function renderLibrary(brilliant=false){const host=$('#library-list');host.replaceChildren();const list=Store.read().games.filter(g=>!brilliant||(g.analysis?.version===ANALYSIS_VERSION&&g.analysis.tags.some(t=>t.category==='Brilhante')));$('#storage-usage').textContent=`${list.length} partidas · ${(Store.usage()/1024).toFixed(1)} KB`;if(!list.length){host.innerHTML='<div class="empty-list">Biblioteca vazia</div>';return}for(const game of list){const card=document.createElement('article');card.className='library-card';card.innerHTML=`<p>${escapeHtml(game.date||'PARTIDA')} · </p><h3>${escapeHtml(game.white)} × ${escapeHtml(game.black)}</h3><p>${game.moves?.length||0} lances · ${game.analysis?.whiteAccuracy??'—'}% / ${game.analysis?.blackAccuracy??'—'}%</p><div class="card-actions"><button class="text-button open-saved">Abrir →</button><button class="text-button danger-text remove-saved">Remover</button></div>`;card.querySelector('.open-saved').onclick=()=>selectGame(game.id);card.querySelector('.remove-saved').onclick=()=>{Store.remove(game.id);renderLibrary(brilliant)};host.append(card)}}
 function exportLibrary(){Store.exportData()}
 async function fetchGames(url){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);try{const response=await fetch(url,{signal:controller.signal});if(!response.ok)throw new Error(response.status===404?'Usuário ou arquivo não encontrado.':response.status===429?'Chess.com limitou as buscas. Aguarde um pouco e tente novamente.':'Chess.com não respondeu.');return await response.json()}catch(error){if(error.name==='AbortError')throw new Error('A busca demorou demais. Tente novamente.');throw error}finally{clearTimeout(timer)}}
 
@@ -55,42 +234,100 @@ document.addEventListener('peleleca:busy',event=>setLoading(event.detail.active,
 document.addEventListener('click',event=>{if(isBusy()&&event.target.closest('button,input,select,textarea,[role="button"]')){event.preventDefault();event.stopImmediatePropagation()}},true);
 document.addEventListener('submit',event=>{if(isBusy()){event.preventDefault();event.stopImmediatePropagation()}},true);
 document.addEventListener('keydown',event=>{if(isBusy()){event.preventDefault();event.stopImmediatePropagation()}},true);
-async function runAnalysis(){
-  const depth=+$('#depth').value, game=active;
-  if(!game||analysisRunning||(game.analysis?.depth===depth&&game.analysis?.version===4))return;
-  analysisRunning=true;renderGame();
-  try{await start();$('#analysis-progress').textContent='Preparando Stockfish';const result=await analyze(game,depth,(i,total)=>{$('#analysis-progress').textContent=`Analisando ${i}/${total}`;if(active?.id===game.id)$('#analyze-button').textContent=`${Math.round(i/total*100)}%`;});games=games.map(item=>item.id===result.id?result:item);if(active?.id===result.id){active=result;$('#analysis-progress').textContent='Concluída';}renderGameList();try{Store.save(result);notice('Análise salva neste dispositivo')}catch(error){notice(error.message,true)}}
-  catch(error){$('#analysis-progress').textContent='';notice(error.message,true)}
-  finally{analysisRunning=false;renderGame();if(active?.id!==game.id&&active&&(!active.analysis||active.analysis.version!==4))runAnalysis();else if(freeMode&&variationCursor)evaluateVariation();}
+async function runAnalysis() {
+  const game = active;
+  if (!game || analysisRunning || game.analysis?.version === ANALYSIS_VERSION) return;
+  analysisRunning = true;
+  analysisError = false;
+  partialAnalysis = null;
+  renderGame();
+  try {
+    await start();
+    const result = await analyze(game, 15, (index, total, snapshot) => {
+      if (active !== game) return;
+      partialAnalysis = snapshot;
+      if (!index || index === total || index === ply) renderGame();
+    });
+    games = games.map(item => item.id === result.id ? result : item);
+    if (active === game) active = result;
+    try { Store.save(result); } catch (error) { notice(error.message, true); }
+    renderGameList();
+  } catch (error) {
+    if (active === game) {
+      analysisError = true;
+      notice(error.message, true);
+    }
+  } finally {
+    analysisRunning = false;
+    renderGame();
+    if (active?.id !== game.id && active?.analysis?.version !== ANALYSIS_VERSION && $('#view-review').classList.contains('active')) runAnalysis();
+    else if (freeMode && variationCursor) evaluateVariation();
+  }
 }
 
-$$('.nav-button,.home-button').forEach(button=>button.onclick=()=>switchView(button.dataset.view));
-$('#back-to-hub').onclick=()=>switchView('analyze');$('#back-play').onclick=()=>switchView('analyze');
-$$('.source-tab').forEach(button=>button.onclick=()=>{source=button.dataset.source;$$('.source-tab').forEach(tab=>tab.classList.toggle('selected',tab===button));$('#chess-form').hidden=source!=='chesscom';$('#pgn-form').hidden=source!=='pgn'});
-const currentDate=new Date();$('#month').value=`${currentDate.getFullYear()}-${String(currentDate.getMonth()+1).padStart(2,'0')}`;
-$('#chess-form').onsubmit=async event=>{event.preventDefault();const username=$('#username').value.trim(),[year,month]=$('#month').value.split('-');if(!year||!month)return notice('Escolha o mês das partidas.',true);await runExclusive(async()=>{try{const data=await fetchGames(`/api/chess/${encodeURIComponent(username)}/games/${year}/${month}`);games=(data.games||[]).map((game,i)=>pgnGame(game.pgn,game.url||`${username}-${year}-${month}-${i}`));renderGameList();notice(`${games.length} partidas carregadas`)}catch(error){notice(error.message,true)}},'Buscando partidas…')};
-$('#archives').onclick=async()=>{const username=$('#username').value.trim();if(!username)return notice('Digite seu usuário primeiro.',true);await runExclusive(async()=>{try{const data=await fetchGames(`/api/chess/${encodeURIComponent(username)}/games/archives`),url=(data.archives||[]).at(-1);if(!url)return notice('Sem arquivos.',true);const parts=url.split('/');$('#month').value=`${parts.at(-2)}-${parts.at(-1)}`;const monthData=await fetchGames(`/api/chess/${encodeURIComponent(username)}/games/${parts.at(-2)}/${parts.at(-1)}`);games=(monthData.games||[]).map((game,i)=>pgnGame(game.pgn,game.url||`${username}-${parts.at(-2)}-${parts.at(-1)}-${i}`));renderGameList()}catch(error){notice(error.message,true)}},'Buscando arquivo recente…')};
+$$('.nav-button').forEach(button => button.onclick = () => switchView(button.dataset.view));
+$('#back-to-hub').onclick = () => switchView('analyze');
+$('#back-play').onclick = () => switchView('analyze');
+$('#search-options').onclick = event => {
+  const tools = $('#archive-tools');
+  tools.hidden = !tools.hidden;
+  event.currentTarget.setAttribute('aria-expanded', String(!tools.hidden));
+};
+const currentDate = new Date();
+$('#month').value = `${currentDate.getFullYear()}-${String(currentDate.getMonth()+1).padStart(2,'0')}`;
+
+async function loadArchive(latest) {
+  const username = $('#username').value.trim().toLowerCase();
+  if (!username) return notice('Digite seu usuário primeiro.', true);
+  const base = `/api/chess/${encodeURIComponent(username)}/games`;
+  await runExclusive(async () => {
+    try {
+      const monthInput = $('#month');
+      if (latest) {
+        const archives = await fetchGames(`${base}/archives`);
+        const month = archives.archives?.at(-1)?.match(/(\d{4})\/(\d{2})$/);
+        if (!month) return notice('Nenhum mês com partidas.', true);
+        monthInput.value = `${month[1]}-${month[2]}`;
+      }
+      const [year, month] = monthInput.value.split('-');
+      if (!year || !month) return notice('Escolha o mês das partidas.', true);
+      const data = await fetchGames(`${base}/${year}/${month}`);
+      games = (data.games || []).slice().reverse().flatMap((game, index) => {
+        if (game.rules && game.rules !== 'chess') return [];
+        try { return [pgnGame(game.pgn, game.url || `${username}-${year}-${month}-${index}`)]; }
+        catch { return []; }
+      });
+      archiveUser = username;
+      gameFilter = 'all';
+      $('#filter-select').textContent = 'Todas';
+      $('#archive-tools').hidden = true;
+      $('#search-options').setAttribute('aria-expanded', 'false');
+      renderGameList();
+      $('#games-list').scrollTop = 0;
+      if (!games.length) notice('Nenhuma partida de xadrez padrão neste mês.');
+    } catch (error) { notice(error.message, true); }
+  }, 'Buscando partidas…');
+}
+$('#chess-form').onsubmit = event => { event.preventDefault(); loadArchive($('#archive-tools').hidden); };
+$('#archives').onclick = () => loadArchive(true);
 $('#pgn-form').onsubmit=event=>{event.preventDefault();try{const game=pgnGame($('#pgn-input').value,`local-${crypto.randomUUID()}`);games.unshift(game);renderGameList();selectGame(game.id)}catch(error){notice(error.message,true)}};
 $('#analyze-button').onclick=runAnalysis;
-$('#depth').onchange=()=>{if(active)renderGame()};
-$('#save-analysis').onclick=()=>{try{Store.save(active);notice('Análise salva')}catch(error){notice(error.message,true)}};
 function setPly(next){if(variationCursor&&next<ply){variationCursor--;liveResult=null;renderGame();if(variationCursor)evaluateVariation();return}if(variation.length&&next>ply&&variationCursor<variation.length){variationCursor++;liveResult=null;renderGame();evaluateVariation();return}resetVariation();ply=Math.max(0,Math.min(active?.moves.length||0,next));reviewSound(active?.moves?.[ply-1]);renderGame()}
-$('#first-move').onclick=()=>{resetVariation();setPly(0)};$('#prev-move').onclick=()=>setPly(ply-1);$('#next-move').onclick=()=>setPly(ply+1);$('#last-move').onclick=()=>{resetVariation();setPly(active?.moves.length||0)};$('#flip-board').onclick=()=>{flipped=!flipped;renderGame()};$('#moves').onclick=event=>{const button=event.target.closest('[data-ply]');if(button){resetVariation();setPly(+button.dataset.ply)}};
-document.addEventListener('keydown',event=>{if(isBusy()||!$('#view-review').classList.contains('active')||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName))return;if(event.key==='ArrowLeft')setPly(ply-1);if(event.key==='ArrowRight')setPly(ply+1);if(event.key==='Home'){resetVariation();setPly(0)}if(event.key==='End'){resetVariation();setPly(active?.moves.length||0)}});
+$('#first-move').onclick=()=>{$('#review-menu').close();resetVariation();setPly(0)};$('#prev-move').onclick=()=>setPly(ply-1);$('#next-move').onclick=()=>setPly(ply+1);$('#last-move').onclick=()=>{$('#review-menu').close();resetVariation();setPly(active?.moves.length||0)};$('#flip-board').onclick=()=>{flipped=!flipped;$('#review-menu').close();renderGame()};$('#moves').onclick=event=>{const button=event.target.closest('[data-ply]');if(button){resetVariation();setPly(+button.dataset.ply)}};
+document.addEventListener('keydown',event=>{if(isBusy()||$('#review-menu').open||!$('#view-review').classList.contains('active')||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName))return;if(event.key==='ArrowLeft')setPly(ply-1);if(event.key==='ArrowRight')setPly(ply+1);if(event.key==='Home'){resetVariation();setPly(0)}if(event.key==='End'){resetVariation();setPly(active?.moves.length||0)}});
 
 $('#mode-toggle').onclick=()=>{freeMode=!freeMode;resetVariation();renderGame();};
-$('#variation-reset').onclick=()=>{resetVariation();renderGame();};
-$('#brilliant-moves').onchange=event=>{if(event.target.value){resetVariation();setPly(+event.target.value);}};
-$('#best-toggle').onclick=()=>{showBest=!showBest;renderGame();};
+$('#review-options').onclick=()=>$('#review-menu').showModal();
+$('#brilliant-moves').onchange=event=>{if(event.target.value){$('#review-menu').close();resetVariation();setPly(+event.target.value);}};
+$('#best-toggle').onclick=()=>{showBest=!showBest;$('#review-menu').close();renderGame();};
 function playSquare(square){if(!freeMode||!active||!square)return;const chess=currentChess(),piece=chess.get(square);if(selectedSquare){let move;const beforeCp=variationCursor?liveResult?.cp:active.analysis?.evals?.[ply];const beforeBest=variationCursor?liveResult?.best:active.analysis?.bestMoves?.[ply];const options=chess.moves({square:selectedSquare,verbose:true}).filter(m=>m.to===square);let promotion='q';if(options.some(m=>m.promotion)){const chosen=prompt('Promoção: D (dama), T (torre), B (bispo) ou C (cavalo)', 'D');if(chosen===null)return;promotion=({d:'q',t:'r',b:'b',c:'n'})[chosen.toLowerCase()]||'q';}try{move=chess.move({from:selectedSquare,to:square,promotion});}catch{}if(move){variation=variation.slice(0,variationCursor);variation.push({from:move.from,to:move.to,promotion:move.promotion,san:move.san,uci:move.from+move.to+(move.promotion||''),color:move.color,piece:move.piece,beforeCp,beforeBest});variationCursor++;selectedSquare=null;liveResult=null;renderGame();evaluateVariation();return;}}selectedSquare=piece?.color===chess.turn()?square:null;renderGame();}
 let dragFrom=null, ignoreClick=false;
 $('#board').addEventListener('pointerdown',event=>{dragFrom=event.target.closest('[data-square]')?.dataset.square||null;});
 $('#board').addEventListener('pointerup',event=>{const to=document.elementFromPoint(event.clientX,event.clientY)?.closest('#board [data-square]')?.dataset.square;if(dragFrom&&to&&dragFrom!==to&&freeMode){playSquare(dragFrom);playSquare(to);ignoreClick=true;setTimeout(()=>{ignoreClick=false},0);}dragFrom=null;});
 $('#board').addEventListener('click',event=>{if(ignoreClick)return;playSquare(event.target.closest('[data-square]')?.dataset.square);});
 $('#filter-select').onclick=event=>{gameFilter=gameFilter==='all'?'saved':gameFilter==='saved'?'brilliant':'all';event.currentTarget.textContent=gameFilter==='all'?'Todas⌄':gameFilter==='saved'?'Salvas⌄':'Brilhantes⌄';renderGameList()};
-$('#theme-open').onclick=()=>{$('#theme-picker').hidden=!$('#theme-picker').hidden;$('#theme-open').setAttribute('aria-expanded',String(!$('#theme-picker').hidden))};$$('[data-theme-choice]').forEach(button=>button.onclick=()=>{document.body.dataset.theme=button.dataset.themeChoice;localStorage.setItem('peleleca_theme',button.dataset.themeChoice);$('#theme-picker').hidden=true;$('#theme-open').setAttribute('aria-expanded','false')});document.body.dataset.theme=localStorage.getItem('peleleca_theme')||'green';
-$('#backup').onclick=exportLibrary;$('#library-export').onclick=exportLibrary;$('#import-trigger').onclick=()=>$('#import-file').click();$('#import-file').onchange=async event=>{const file=event.target.files?.[0];if(!file)return;await runExclusive(async()=>{try{await Store.importData(file);renderLibrary();renderGameList();notice('Backup importado')}catch(error){notice(error.message,true)}finally{event.target.value=''}},'Importando backup…')};
+$('#library-export').onclick=exportLibrary;$('#import-trigger').onclick=()=>$('#import-file').click();$('#import-file').onchange=async event=>{const file=event.target.files?.[0];if(!file)return;await runExclusive(async()=>{try{await Store.importData(file);renderLibrary();renderGameList();notice('Backup importado')}catch(error){notice(error.message,true)}finally{event.target.value=''}},'Importando backup…')};
 $('#brilliant-filter').onclick=event=>{event.currentTarget.classList.toggle('active');renderLibrary(event.currentTarget.classList.contains('active'))};$('#clear-library').onclick=()=>{if(confirm('Limpar todas as partidas salvas neste dispositivo?')){Store.clear();renderLibrary();renderGameList()}};
-$('#theme-open').setAttribute('aria-expanded','false');
-initPlay({onFinished:game=>{try{Store.save(game);renderLibrary()}catch(error){notice(error.message,true)}},onAnalyze:game=>{active=game;games=[game,...games.filter(item=>item.id!==game.id)];ply=0;renderGame();renderGameList();switchView('review');runAnalysis()}});
+
+initPlay({onFinished:game=>{try{Store.save(game);renderLibrary()}catch(error){notice(error.message,true)}},onAnalyze:game=>{games=[game,...games.filter(item=>item.id!==game.id)];renderGameList();selectGame(game.id)}});
 renderBoard($('#board'),new Chess());renderGameList();

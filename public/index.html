@@ -8,36 +8,57 @@
   <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/css/styles.css">
   <title>Dabliu Chess</title>
+<link rel="stylesheet" href="/css/review.css">
 </head>
 <body data-theme="green">
-  <header class="appbar">
-    <button class="home-button" data-view="analyze" aria-label="Início">♟</button>
-    <strong id="screen-title">Dabliu Chess</strong>
-    <div class="appbar-actions"><button class="icon-button" data-async id="backup" title="Exportar backup" aria-label="Exportar backup">⇧</button><button class="icon-button" data-async id="import-trigger" title="Importar backup" aria-label="Importar backup">⇩</button><input id="import-file" type="file" accept="application/json,.json" hidden></div>
-  </header>
   <div id="notice" class="notice" role="status" hidden></div><div id="loading-indicator" class="loading-indicator" role="status" hidden>Processando…</div>
 
   <main class="app-shell">
     <section class="view active" id="view-analyze">
       <div class="hub-tools">
-        <div class="source-tabs"><button class="source-tab selected" data-source="chesscom">Chess.com</button><button class="source-tab" data-source="pgn">PGN</button></div>
-        <form id="chess-form" class="fetch-form"><div class="search-line"><label class="username-field"><span>@</span><input id="username" placeholder="Usuário do Chess.com" autocomplete="off" required></label><button class="fetch-button" data-async type="submit">Buscar</button></div><div class="month-field"><input id="month" type="month" aria-label="Mês das partidas"><button type="button" data-async class="text-button" id="archives">Recentes</button></div></form>
-        <form id="pgn-form" class="pgn-form" hidden><textarea id="pgn-input" placeholder="Cole um PGN"></textarea><button class="fetch-button" data-async type="submit">Abrir partida</button></form>
+        <form id="chess-form" class="fetch-form">
+          <div class="search-line">
+            <label class="username-field"><input id="username" aria-label="Usuário do Chess.com" placeholder="Usuário do Chess.com" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+            <button class="fetch-button" data-async type="submit">Buscar</button>
+            <button id="search-options" type="button" aria-label="Opções de importação" aria-expanded="false">⋯</button>
+          </div>
+          <div class="month-field" id="archive-tools" hidden><input id="month" type="month" aria-label="Mês das partidas"><button type="button" data-async class="text-button" id="archives">Último mês com partidas</button></div>
+        </form>
+        <details class="pgn-import"><summary>Importar PGN</summary>
+          <form id="pgn-form" class="pgn-form"><textarea id="pgn-input" aria-label="PGN da partida" placeholder="Cole o PGN da partida"></textarea><button class="fetch-button" data-async type="submit">Abrir partida</button></form>
+        </details>
       </div>
-      <div class="list-heading"><span>PARTIDAS <b id="game-count">0</b></span><button id="filter-select">Todas⌄</button></div>
+      <div class="list-heading" id="list-heading" hidden><span id="game-count"></span><button id="filter-select" type="button">Todas</button></div>
       <div id="games-list" class="games-list"><div class="empty-list">Busque partidas ou cole um PGN.</div></div>
     </section>
 
     <section class="view board-view" id="view-review">
-      <div class="board-topline"><button class="back-button" id="back-to-hub" aria-label="Voltar às partidas">‹</button><div class="match-heading"><strong id="match-title">Partida</strong><span id="opponent-label">—</span></div><select id="depth" aria-label="Profundidade da análise"><option value="10">D10</option><option value="14" selected>D14</option><option value="18">D18</option></select></div>
-      <div class="review-playerbar"><div class="player-chip"><span class="player-piece black-side">♚</span><strong id="review-black">Pretas</strong><span id="black-accuracy">—</span></div><span class="result-dot">·</span><div class="player-chip"><span class="player-piece white-side">♔</span><strong id="review-white">Brancas</strong><span id="white-accuracy">—</span></div></div>
-      <div class="review-layout"><div class="eval-meter"><div id="eval-white" class="eval-white"></div><span id="eval-label">—</span></div><div class="board-wrap"><div class="board-coords top-coords"><span>a</span><span>b</span><span>c</span><span>d</span><span>e</span><span>f</span><span>g</span><span>h</span></div><div id="board" class="board" aria-label="Tabuleiro de análise"></div><div class="board-coords bottom-coords"><span>a</span><span>b</span><span>c</span><span>d</span><span>e</span><span>f</span><span>g</span><span>h</span></div><svg id="arrows" class="arrow-layer" viewBox="0 0 800 800" aria-hidden="true"><defs><marker id="green-head" markerWidth="8" markerHeight="8" refX="5" refY="3" orient="auto"><path d="M0,0 L0,6 L6,3 z" fill="#c7fb7b"/></marker><marker id="blue-head" markerWidth="8" markerHeight="8" refX="5" refY="3" orient="auto"><path d="M0,0 L0,6 L6,3 z" fill="#65b4ff"/></marker></defs><path id="best-arrow" class="arrow best-arrow" marker-end="url(#green-head)"/><path id="played-arrow" class="arrow played-arrow" marker-end="url(#blue-head)"/></svg></div></div>
-      <div class="board-controls"><button id="first-move" aria-label="Primeiro lance">|‹</button><button id="prev-move" aria-label="Lance anterior">‹</button><span id="move-counter">—</span><button id="next-move" aria-label="Próximo lance">›</button><button id="last-move" aria-label="Último lance">›|</button><button id="flip-board" aria-label="Virar tabuleiro">⟳</button><button id="theme-open" aria-label="Tema do tabuleiro">◐</button><button id="analyze-button" data-async class="analyze-button" disabled>Analisar</button></div>
-      <div id="theme-picker" class="theme-picker" hidden><button data-theme-choice="green">Verde</button><button data-theme-choice="purple">Lilás</button><button data-theme-choice="blue">Azul</button><button data-theme-choice="wood">Madeira</button></div>
-      <div class="review-actions"><select id="brilliant-moves" aria-label="Lances brilhantes" disabled><option>Brilhantes: 0</option></select><button id="mode-toggle" type="button">⌕ &nbsp; Análise livre</button><button id="best-toggle" type="button">↗ &nbsp; Melhor lance</button><button id="variation-reset" type="button" hidden>↶ &nbsp; Voltar à partida</button></div>
-      <div id="moves" class="moves"><span class="subtle">Selecione uma partida.</span></div>
-      <div class="insight-card" aria-live="polite"><span class="insight-icon" id="insight-icon">♟</span><div><strong id="insight-title">Sua revisão começa aqui</strong><p id="insight-detail">Avance pelos lances para explorar a partida.</p></div></div>
-      <div class="analysis-footer"><span id="review-result"> </span><span id="analysis-progress"></span><span id="move-feedback">Análise pendente</span><button id="save-analysis" class="text-button" hidden>Salvar</button></div>
+      <div class="review-top">
+        <button class="back-button" id="back-to-hub" aria-label="Voltar às partidas">‹</button>
+        <div class="player-chip" id="player-top"></div>
+        <button id="review-options" type="button" aria-label="Opções da análise">⋯</button>
+      </div>
+      <div class="review-layout"><div class="board-wrap"><div id="board" class="board" aria-label="Tabuleiro de análise"></div><svg id="arrows" class="arrow-layer" viewBox="0 0 800 800" aria-hidden="true"><defs><marker id="green-head" markerWidth="8" markerHeight="8" refX="5" refY="3" orient="auto"><path d="M0,0 L0,6 L6,3 z" fill="#8ade98"/></marker><marker id="blue-head" markerWidth="8" markerHeight="8" refX="5" refY="3" orient="auto"><path d="M0,0 L0,6 L6,3 z" fill="#65b4ff"/></marker></defs><path id="best-arrow" class="arrow best-arrow" marker-end="url(#green-head)"/><path id="played-arrow" class="arrow played-arrow" marker-end="url(#blue-head)"/></svg></div></div>
+      <div class="eval-meter" role="img" aria-label="Avaliação indisponível"><div id="eval-white" class="eval-white"></div></div>
+      <div class="review-bottom"><div class="player-chip" id="player-bottom"></div><span id="eval-label">—</span></div>
+      <div class="move-strip" id="moves" aria-label="Lances da partida"></div>
+      <div id="variation-line" class="move-strip" hidden></div>
+      <div class="move-feedback" aria-live="polite">
+        <strong id="insight-title"></strong><span id="insight-detail"></span><button id="analyze-button" type="button" hidden>Tentar novamente</button>
+      </div>
+      <div class="review-controls">
+        <button id="mode-toggle" type="button"><span aria-hidden="true">⌕</span>Análise livre</button>
+        <button id="prev-move" aria-label="Lance anterior"><span aria-hidden="true">‹</span>Voltar</button>
+        <button id="next-move" aria-label="Próximo lance"><span aria-hidden="true">›</span>Avançar</button>
+      </div>
+      <dialog id="review-menu">
+        <form method="dialog"><button class="text-button">Fechar</button></form>
+        <select id="brilliant-moves" aria-label="Ir para lance brilhante" hidden></select>
+        <button id="best-toggle" type="button">Mostrar melhor lance</button>
+        <button id="flip-board" type="button">Virar tabuleiro</button>
+        <button id="first-move" type="button">Ir ao início</button>
+        <button id="last-move" type="button">Ir ao fim</button>
+      </dialog>
     </section>
 
     <section class="view board-view play-view" id="view-play">
@@ -49,7 +70,7 @@
     </section>
 
     <section class="view library-view" id="view-library">
-      <div class="library-tools"><button id="brilliant-filter" class="secondary-button">✦ Brilhantes</button><button id="library-export" data-async class="secondary-button">Exportar backup ⇧</button><button id="clear-library" class="text-button danger-text">Limpar</button></div>
+      <div class="library-tools"><button id="import-trigger" data-async class="secondary-button">Importar backup</button><input id="import-file" type="file" accept="application/json,.json" hidden><button id="brilliant-filter" class="secondary-button">✦ Brilhantes</button><button id="library-export" data-async class="secondary-button">Exportar backup ⇧</button><button id="clear-library" class="text-button danger-text">Limpar</button></div>
       <div id="library-list" class="library-list"></div><div class="storage-foot" id="storage-usage">0 partidas</div>
     </section>
   </main>
