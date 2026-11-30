@@ -10,7 +10,7 @@ import {pieceSvg} from './pieces.js';
 import {runExclusive, isBusy} from './busy.js';
 
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
-let games=[],active=null,ply=0,flipped=false,gameFilter='all', archiveUser='';
+let games=Store.read().games.slice(),active=null,ply=0,flipped=false,gameFilter='all', archiveUser='';
 let hydrationOwner = null;
 let freeMode=false, variation=[], variationCursor=0, selectedSquare=null, showBest=false, liveResult=null, liveRequest=0, analysisRunning=false;
 function currentChess(){ const start=active?.moves?.[0]?.before; const chess=start?new Chess(start):new Chess(); for(let i=0;i<ply;i++)chess.move(active.moves[i].san); for(let i=0;i<variationCursor;i++)chess.move(variation[i]); return chess; }
@@ -305,7 +305,6 @@ function renderGameList() {
     host.append(row);
   }
 }
-function escapeHtml(text=''){return String(text).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function selectGame(id) {
   active = Store.get(id) || games.find(game => game.id === id);
   ply = 0;
@@ -395,6 +394,7 @@ async function loadArchive(latest) {
         catch { return []; }
       });
       await saveGames(games);
+      games = Store.read().games.slice().sort((a, b) => (b.playedAt || b.date || '').localeCompare(a.playedAt || a.date || ''));
       archiveUser = username;
       gameFilter = 'all';
       $('#filter-select').textContent = 'Todas';
