@@ -47,7 +47,8 @@ function material(fen, color) {
 }
 
 function scoreToWhite(fen, info) {
-  const raw = info?.kind === 'mate' ? (info.value > 0 ? 1000 : -1000) : (info?.value || 0);
+  if (!info || !['mate', 'cp'].includes(info.kind) || !Number.isFinite(info.value)) throw new Error('Stockfish não retornou uma avaliação válida. Tente novamente.');
+  const raw = info.kind === 'mate' ? (info.value > 0 ? 1000 : -1000) : info.value;
   return fen.split(' ')[1] === 'w' ? raw : -raw;
 }
 
@@ -63,11 +64,12 @@ function sideWin(whiteScore, color) {
 }
 
 export async function analyze(game, depth, onProgress = () => {}) {
-  const losses = { w: [], b: [] }, evals = [], bestMoves = [], tags = [];
+  const losses = { w: [], b: [] }, evals = [], mates = [], bestMoves = [], tags = [];
   await configure({ skill: 20, elo: 2800, unlimited: true });
   const initial = await search(game.moves[0].before, { depth });
   let before = { whiteCp: scoreToWhite(game.moves[0].before, initial.info), best: initial.best, mateWinner: mateWinner(game.moves[0].before, initial.info) };
   evals.push(before.whiteCp);
+  mates.push(initial.info?.kind === 'mate' ? initial.info.value * (game.moves[0].before.split(' ')[1] === 'w' ? 1 : -1) : null);
   onProgress(0, game.moves.length);
   for (let index = 0; index < game.moves.length; index += 1) {
     const move = game.moves[index];
@@ -94,7 +96,7 @@ export async function analyze(game, depth, onProgress = () => {}) {
         if (acceptedWin >= 50 && beforeWin - acceptedWin <= 5) { sacrifice = true; break; }
       }
     }
-    const preservesWinningMate = afterSearch.info?.kind === 'mate' && afterSearch.info.value < 0;
+    const preservesWinningMate = afterSearch.info?.kind === 'mate' && afterSearch.info.value <= 0;
     const forcedMateMiss = before.mateWinner === move.color && !preservesWinningMate;
     const category = classify({
       loss, bestMatch: move.uci === before.best, beforeWin, afterWin,
@@ -103,14 +105,16 @@ export async function analyze(game, depth, onProgress = () => {}) {
     tags.push({ category, symbol: tiers[category].symbol, tone: tiers[category].tone, loss: Number(loss.toFixed(1)) });
     losses[move.color].push(loss);
     evals.push(afterWhiteCp);
+    mates.push(afterSearch.info?.kind === 'mate' ? (afterSearch.info.value === 0 ? (afterPosition.turn() === 'w' ? -0.1 : 0.1) : afterSearch.info.value * (afterPosition.turn() === 'w' ? 1 : -1)) : null);
     bestMoves.push(before.best);
     before = { whiteCp: afterWhiteCp, best: afterSearch.best, mateWinner: mateWinner(move.after, afterSearch.info) };
     onProgress(index + 1, game.moves.length);
   }
+  bestMoves.push(before.best); // best move in the final position, for free analysis
   return {
     ...game,
     analysis: {
-      version: 2, depth, evals, bestMoves, tags,
+      version: 4, depth, evals, mates, bestMoves, tags,
       whiteAccuracy: accuracy(losses.w), blackAccuracy: accuracy(losses.b),
       analyzedAt: new Date().toISOString(),
     },
