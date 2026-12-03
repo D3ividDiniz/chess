@@ -50,13 +50,13 @@ export async function save(games) {
   });
 }
 
-export async function loadPage(offset = 0, cached = null) {
+export async function loadPage(offset = 0, cached = null, limit = 500) {
   if (!signedIn()) return { games: [], count: 0 };
   const user = currentUser, ticket = generation;
   const { data, error } = await client.from('chess_games')
     .select(cached ? 'source_game_id,played_at,analysis' : 'source_game_id,pgn,played_at,analysis')
     .eq('user_id', user).order('played_at', { ascending: false, nullsFirst: false })
-    .order('source').order('source_game_id').range(offset, offset + 499);
+    .order('source').order('source_game_id').range(offset, offset + limit - 1);
   if (error) throw new Error('Não foi possível carregar as partidas da conta.');
   checkSession(user, ticket);
   const missing = cached ? data.filter(record => !cached.has(record.source_game_id)) : [];
@@ -89,6 +89,16 @@ export async function load() {
     games.push(...page.games);
     if (page.count < 500) return games;
   }
+}
+
+export async function loadAnalysisFor(game) {
+  if (!signedIn()) return null;
+  const user = currentUser, ticket = generation;
+  const result = await client.from('chess_games').select('analysis')
+    .eq('user_id', user).eq('source', source(game)).eq('source_game_id', game.id).maybeSingle();
+  if (result.error) throw new Error('Não foi possível carregar a análise salva.');
+  checkSession(user, ticket);
+  return result.data?.analysis || null;
 }
 
 export async function loadQuickFor(games) {
